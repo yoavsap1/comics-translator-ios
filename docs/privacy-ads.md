@@ -11,7 +11,7 @@ Delete a book in the library to remove its local copy and translations. Removing
 
 ## Advertising and choices
 
-Google Mobile Ads and its consent service process information to manage privacy choices, display and measure ads, prevent fraud, diagnose problems and improve performance. Depending on your settings and region, Google and its advertising partners may process your IP address, approximate location, device identifiers, consent preferences, ad impressions, interactions, app usage, crash information and performance measurements. Ads may be personalized where permitted. Declining personalization does not necessarily remove ads.
+Google Mobile Ads and its consent service process information to manage privacy choices, display and measure ads, prevent fraud, diagnose problems and improve performance. Depending on your settings and region, Google and its advertising partners may process your IP address, approximate location, device identifiers, consent preferences, ad impressions, interactions, app usage, crash information and performance measurements. This version requests non-personalized ads and disables Google’s publisher first-party ID. Ads may still reflect context such as approximate location. Changing consent does not necessarily remove ads.
 
 When available, open **Settings → Ad privacy** in the app to review or change consent. You can also review tracking permissions in iPhone Settings under Privacy & Security. Google and its partners manage information they receive under their own policies. See [Google’s partner data policy](https://policies.google.com/technologies/partner-sites), [retention periods](https://policies.google.com/technologies/retention) and [privacy controls](https://policies.google.com/privacy).
 
