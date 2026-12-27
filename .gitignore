@@ -1,0 +1,11 @@
+.conversion/
+mobile_models/
+xcuserdata/
+.DS_Store
+__pycache__/
+*.mobileprovision
+*.p12
+*.p8
+.env
+
+/test_app/Resources/Retro/*.png

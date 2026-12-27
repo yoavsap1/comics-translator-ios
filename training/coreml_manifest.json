@@ -1,0 +1,56 @@
+{
+  "source_checkpoint": "training/runs/bubble_large_letter_20261114_v1/weights/best.pt",
+  "source_sha256": "e4fd3e483a988b0329f85e1f56c3457dbf3808b9d04bc06a45e159c3312fb460",
+  "format": "coreml",
+  "artifact": "BubbleDetector.mlpackage",
+  "precision": "fp16",
+  "size_bytes": 5944038,
+  "input": {
+    "batch": 1,
+    "width": 640,
+    "height": 640,
+    "color": "RGB",
+    "letterbox_fill": 114,
+    "feature_name": "image"
+  },
+  "classes": {
+    "0": "speech",
+    "1": "narration"
+  },
+  "task": "instance_segmentation",
+  "postprocessing": {
+    "confidence": 0.5,
+    "class_aware_nms_iou": 0.7,
+    "max_detections": 300,
+    "source_resolution_masks": true,
+    "nms_embedded": false
+  },
+  "ultralytics_version": "8.4.176",
+  "torch_version": "2.14.1",
+  "note": "Fixed 640x640 raw segmentation output. Run parity tests before using in an iOS application.",
+  "coremltools_version": "9.0",
+  "model_specification_version": 6,
+  "model_type": "mlProgram",
+  "outputs": [
+    {
+      "feature_name": "var_1324",
+      "shape": [
+        1,
+        38,
+        8400
+      ],
+      "dtype": "float32"
+    },
+    {
+      "feature_name": "var_1362",
+      "shape": [
+        1,
+        32,
+        160,
+        160
+      ],
+      "dtype": "float32"
+    }
+  ],
+  "original_checkpoint_sha256": "ca6941388db45ccba0c9ad0016cc623fa1d0ede8a4405e34b18646fce99b83c5"
+}

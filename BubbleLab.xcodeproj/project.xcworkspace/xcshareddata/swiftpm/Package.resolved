@@ -1,0 +1,13 @@
+{
+  "pins": [
+    {
+      "identity": "zipfoundation",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/weichsel/ZIPFoundation.git",
+      "state": {
+        "revision": "d479249d144cb9a48675bcc076f4465e2dfb9e71"
+      }
+    }
+  ],
+  "version": 3
+}
