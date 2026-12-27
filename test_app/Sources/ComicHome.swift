@@ -72,9 +72,10 @@ struct ComicHome: View {
     @State private var share: SharedComic?
     @State private var exporting = false
 
-    private static let formats = ["cbz","zip"].compactMap { UTType(filenameExtension: $0) }
+    private static let formats = ["cbz","cbr","zip","rar"].compactMap { UTType(filenameExtension: $0) }
     private var layout: some View {
         VStack(spacing: 0) {
+            AdBanner(atScreenTop: true)
             GeometryReader { geo in
                 let width = min(geo.size.width - 24, 490)
                 ScrollView {
@@ -295,7 +296,7 @@ struct ComicHome: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("English: Books are great! Spanish: ¡Los libros son geniales!")
         heading("Import a comic")
-        Button { files = true } label: { action("Open CBZ or ZIP", "folder", sunshine) }
+        Button { files = true } label: { action("Open CBR or CBZ", "folder", sunshine) }
         PhotosPicker(selection: $photos, maxSelectionCount: 2000, selectionBehavior: .ordered, matching: .images) {
             action("Choose images", "photo.on.rectangle", paper)
         }
@@ -739,9 +740,11 @@ private struct ComicReader: View {
             }
             .defaultScrollAnchor(readyToRead ? .center : .top, for: .alignment)
             .scrollBounceBehavior(.basedOnSize)
+            AdBanner()
         }.readerHeaderInset(windowTop).background(paper.ignoresSafeArea()).foregroundStyle(.primary).buttonStyle(.plain).tint(.primary)
             .onAppear {
                 checkSaved()
+                MobileAdsService.shared.preload()
             }
             .onChange(of: target) { finished = false; retry = false }
             .onChange(of: saved) {
@@ -785,6 +788,9 @@ private struct ComicReader: View {
         }
 
         guard !Task.isCancelled else { return }
+        let ad = Task { @MainActor in
+            await MobileAdsService.shared.presentForTranslation { stopping }
+        }
 
         for number in range {
             if stopping { break }
@@ -814,6 +820,11 @@ private struct ComicReader: View {
                 continue
             }
             store.selectTarget(target)
+            // A language download can present its own system sheet.
+            if store.selectedTarget?.installed != true {
+                await ad.value
+                if stopping { break }
+            }
             await store.translateAndLetter()
             if stopping { break }
             if let error = store.translationError {
@@ -841,6 +852,8 @@ private struct ComicReader: View {
                 break
             }
         }
+        // A fast book must not replace the progress UI under a visible ad.
+        await ad.value
         if stopping || Task.isCancelled {
             if book.isPending {
                 dismiss()
@@ -930,7 +943,7 @@ private struct ComicEditor: View {
                         .frame(maxWidth: .infinity).frame(height: 280).padding(12).ink(card)
                     if let error { Text(error).foregroundStyle(.red) }
                 }.padding(20)
-            }
+            }.safeAreaInset(edge: .bottom, spacing: 0) { AdBanner().background(paper) }
                 .background(paper).navigationTitle("Edit comic").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -947,6 +960,7 @@ private struct ComicEditor: View {
 }
 
 private enum AboutPage: String, Identifiable {
+    case adReport = "Report an inappropriate ad"
     case report = "Report a problem"
     case privacy = "Privacy policy"
     case credits = "Credits"
@@ -957,6 +971,7 @@ private struct SettingsView: View {
     @AppStorage("appLanguage") private var appLanguage = AppLanguage.initial
     @Environment(\.locale) private var locale
     @AppStorage("darkMode") private var darkMode = false
+    @ObservedObject private var ads = MobileAdsService.shared
     @Environment(\.openURL) private var openURL
     @Binding var target: String
     let choices: [String]
@@ -997,11 +1012,17 @@ private struct SettingsView: View {
             } label: {
                 languageRow("Default translation language", "character.bubble", locale.displayName(target))
             }
-
+            if ads.privacyRequired {
+                Divider()
+                row("Ad privacy", "hand.raised") { Task { await ads.privacyOptions() } }
+                if let error = ads.privacyError { Text(error).font(.footnote).padding() }
+            }
         }.ink(card, raised: false)
         Text("About").font(.title2.weight(.heavy)).padding(.top, 6)
         VStack(spacing: 0) {
             row("Rate the app", "star") { Task { await rate() } }
+            Divider()
+            row(AboutPage.adReport.rawValue, "exclamationmark.shield") { page = .adReport }
             Divider()
             row(AboutPage.report.rawValue, "exclamationmark.bubble") { page = .report }
             Divider()
@@ -1070,7 +1091,12 @@ private struct SettingsView: View {
 
     @ViewBuilder private func detail(_ item: AboutPage) -> some View {
         switch item {
+        case .adReport:
+            Text("Tell us which advertiser you saw, when the ad appeared and why it was inappropriate. Include whether it was a banner or a full-screen ad.")
+            Text("GitHub reports are public and require an account. Leave out personal details and comic pages. You can also use the ad’s own reporting controls when available.")
+            Link("Report an ad on GitHub", destination: URL(string: "https://github.com/yoavsap1/comics-translator-ios/issues/new?title=Inappropriate%20ad&body=Advertiser%3A%20%0ATime%20and%20timezone%3A%20%0ABanner%20or%20full-screen%3A%20%0AReason%3A%20")!)
         case .report:
+            Link("Support and contact", destination: URL(string: "https://github.com/yoavsap1/comics-translator-ios/blob/main/docs/support-ads.md")!)
             Text("What went wrong?").font(.title3.bold())
             TextField("Describe what happened and what you expected.", text: $report, axis: .vertical)
                 .lineLimit(6...14).padding().ink(card, raised: false)
@@ -1080,25 +1106,19 @@ private struct SettingsView: View {
                     .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 52).ink(sunshine)
             }.disabled(report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case .privacy:
-            Text("This version contains no ads or tracking. Remove local books from your library to delete their data.")
-            if let raw = Bundle.main.object(forInfoDictionaryKey: "PrivacyPolicyURL") as? String,
-               let url = URL(string: raw), url.scheme == "https", url.host != nil {
-                Link("Online privacy policy", destination: url)
-            }
+            Link("Full privacy policy", destination: URL(string: "https://github.com/yoavsap1/comics-translator-ios/blob/main/docs/privacy-ads.md")!)
             Text("Your comics").font(.title3.bold())
             Text("Comics Translator stores imported books, translations and reading progress on this device. Text recognition and translation run on the device. Apple may download language packs. Deleting a book removes its local copy and translations. Your original files and exported copies stay where you saved them.")
+            Text("Advertising").font(.title3.bold())
+            Text("Comics Translator uses Google AdMob outside the reader. Google may collect your IP address, device identifiers, approximate location, interactions with ads and diagnostic data for advertising, analytics and fraud prevention. Comics Translator does not send comic images or text to AdMob.")
+            Text("When available, use Ad privacy in Settings to review your choices. [Google’s privacy policy](https://policies.google.com/privacy)")
             Text("Sharing").font(.title3.bold())
             Text("You choose when and where to share a book or a problem report. The app you choose handles the shared information under its own privacy policy.")
         case .credits:
             Text("Comic artwork").font(.title3.bold())
             Text("Process artwork cropped from [Pepper&Carrot #26](https://www.peppercarrot.com/en/webcomic/ep26_Books-Are-Great.html) by David Revoy. [Spanish translation](https://www.peppercarrot.com/es/webcomic/ep26_Books-Are-Great.html) by Juanjo Faico. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)")
             Text("Software and fonts").font(.title3.bold())
-            Text("Apple Translation, Ultralytics YOLO11n-seg, ZIPFoundation and Gobo Caps by Terhi Mäkinen.")
-            if let raw = Bundle.main.object(forInfoDictionaryKey: "SourceCodeURL") as? String,
-               let url = URL(string: raw), url.scheme == "https", url.host != nil {
-                Link("Source code and model weights", destination: url)
-            }
-            Text("Comics Translator 1.0 (23) includes a fine-tuned Ultralytics YOLO11n-seg detector converted to Core ML. Distributed under GNU AGPL v3 without warranty. See Software notices for terms.")
+            Text("Ultralytics YOLO11n-seg, Apple Translation, Google Mobile Ads, ZIPFoundation, Unrar.swift and Gobo Caps by Terhi Mäkinen.")
             ForEach(["Retro/Notices.txt", "ComicFonts/OFL.txt"], id: \.self) { file in
                 if let url = Bundle.main.resourceURL?.appending(path: file),
                    let text = try? String(contentsOf: url, encoding: .utf8) {

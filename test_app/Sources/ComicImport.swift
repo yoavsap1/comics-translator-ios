@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import ZIPFoundation
+import Unrar
 
 struct Comic: Codable, Identifiable, Sendable {
     let id: UUID
@@ -167,7 +168,26 @@ struct ComicImport {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var job = try ComicImport()
         defer { job.discard() }
-        do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let magic = try handle.read(upToCount: 4) ?? Data()
+        if magic == Data("Rar!".utf8) {
+            let rar = try Unrar.Archive(fileURL: url)
+            guard !rar.isVolume, !rar.isHeaderEncrypted else { throw ComicIssue.protectedFile }
+            let entries = try rar.entries().filter { !$0.directory && image($0.fileName) }
+                .sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
+            for entry in entries {
+                guard !entry.encrypted else { throw ComicIssue.protectedFile }
+                guard entry.uncompressedSize <= pageLimit else { throw ComicIssue.limit }
+                var data = Data()
+                try rar.extract(entry) { chunk, progress in
+                    if data.count + chunk.count > pageLimit { progress.cancel() }
+                    else { data.append(chunk) }
+                }
+                guard data.count == entry.uncompressedSize else { throw ComicIssue.invalid }
+                try job.append(data)
+            }
+        } else {
             let zip = try ZIPFoundation.Archive(url: url, accessMode: .read)
             let entries = zip.filter { $0.type == .file && image($0.path) }
                 .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }

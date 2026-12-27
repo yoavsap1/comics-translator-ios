@@ -31,6 +31,7 @@ enum AppLanguage: String, CaseIterable {
             ComicHome()
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .preferredColorScheme(darkMode ? .dark : .light)
+                .task { await MobileAdsService.shared.configure() }
         }
     }
 }

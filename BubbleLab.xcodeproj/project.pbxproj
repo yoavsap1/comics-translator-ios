@@ -5,9 +5,15 @@
 	};
 	objectVersion = 56;
 	objects = {
+        B00000000000000000000001 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/mtgto/Unrar.swift.git"; requirement = {kind = revision; revision = ad291067a05079da4f15aa223fc7bb21e883d40c; }; };
+        B10000000000000000000001 = {isa = XCSwiftPackageProductDependency; package = B00000000000000000000001; productName = Unrar; };
+        B20000000000000000000001 = {isa = PBXBuildFile; productRef = B10000000000000000000001; };
         B00000000000000000000000 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/weichsel/ZIPFoundation.git"; requirement = {kind = revision; revision = d479249d144cb9a48675bcc076f4465e2dfb9e71; }; };
+        B00000000000000000000002 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git"; requirement = {kind = exactVersion; version = 13.13.0; }; };
         B10000000000000000000000 = {isa = XCSwiftPackageProductDependency; package = B00000000000000000000000; productName = ZIPFoundation; };
+        B10000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = B00000000000000000000002; productName = GoogleMobileAds; };
         B20000000000000000000000 = {isa = PBXBuildFile; productRef = B10000000000000000000000; };
+        B20000000000000000000002 = {isa = PBXBuildFile; productRef = B10000000000000000000002; };
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* test_app/Sources/BubbleLabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* test_app/Sources/BubbleLabApp.swift */; };
@@ -15,6 +21,7 @@
 		A10000000000000000000013 /* test_app/Sources/ComicImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* test_app/Sources/ComicImport.swift */; };
 		A10000000000000000000031 /* ios/BlackEdgeCrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000031 /* ios/BlackEdgeCrop.swift */; };
 		A10000000000000000000012 /* test_app/Sources/ComicHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* test_app/Sources/ComicHome.swift */; };
+		A100000000000000000000FA /* test_app/Sources/MobileAdsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000FA /* test_app/Sources/MobileAdsService.swift */; };
 		A10000000000000000000032 /* test_app/Sources/BookReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* test_app/Sources/BookReader.swift */; };
 		A10000000000000000000002 /* ios/BubbleModelRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ios/BubbleModelRunner.swift */; };
 		A10000000000000000000003 /* ios/BubbleDetectorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* ios/BubbleDetectorEngine.swift */; };
@@ -40,6 +47,7 @@
 		A20000000000000000000013 /* test_app/Sources/ComicImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test_app/Sources/ComicImport.swift; sourceTree = "<group>"; };
 		A20000000000000000000031 /* ios/BlackEdgeCrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/BlackEdgeCrop.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* test_app/Sources/ComicHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test_app/Sources/ComicHome.swift; sourceTree = "<group>"; };
+		A200000000000000000000FA /* test_app/Sources/MobileAdsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test_app/Sources/MobileAdsService.swift; sourceTree = "<group>"; };
 		A20000000000000000000032 /* test_app/Sources/BookReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test_app/Sources/BookReader.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* ios/BubbleModelRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/BubbleModelRunner.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* ios/BubbleDetectorEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ios/BubbleDetectorEngine.swift; sourceTree = "<group>"; };
@@ -64,7 +72,7 @@
 		A40000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = (B20000000000000000000000,
+			files = (B20000000000000000000000, B20000000000000000000002, B20000000000000000000001,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -79,6 +87,7 @@
 				A20000000000000000000013 /* test_app/Sources/ComicImport.swift */,
 				A20000000000000000000031 /* ios/BlackEdgeCrop.swift */,
 				A20000000000000000000012 /* test_app/Sources/ComicHome.swift */,
+				A200000000000000000000FA /* test_app/Sources/MobileAdsService.swift */,
 				A20000000000000000000032 /* test_app/Sources/BookReader.swift */,
 				A20000000000000000000002 /* ios/BubbleModelRunner.swift */,
 				A20000000000000000000003 /* ios/BubbleDetectorEngine.swift */,
@@ -119,7 +128,7 @@
 				A40000000000000000000002 /* Frameworks */,
 				A40000000000000000000003 /* Resources */,
 			);
-			packageProductDependencies = (B10000000000000000000000);
+			packageProductDependencies = (B10000000000000000000000, B10000000000000000000002, B10000000000000000000001);
             buildRules = (
 			);
 			dependencies = (
@@ -161,7 +170,7 @@
 			productRefGroup = A30000000000000000000002 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-                packageReferences = (B00000000000000000000000);
+                packageReferences = (B00000000000000000000000, B00000000000000000000002, B00000000000000000000001);
 			targets = (
 				A50000000000000000000001 /* BubbleLab */,
 			);
@@ -194,6 +203,7 @@
 				A10000000000000000000013 /* test_app/Sources/ComicImport.swift in Sources */,
 				A10000000000000000000031 /* ios/BlackEdgeCrop.swift in Sources */,
 				A10000000000000000000012 /* test_app/Sources/ComicHome.swift in Sources */,
+				A100000000000000000000FA /* test_app/Sources/MobileAdsService.swift in Sources */,
 				A10000000000000000000032 /* test_app/Sources/BookReader.swift in Sources */,
 				A10000000000000000000002 /* ios/BubbleModelRunner.swift in Sources */,
 				A10000000000000000000003 /* ios/BubbleDetectorEngine.swift in Sources */,
@@ -236,7 +246,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 25;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -267,7 +277,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 25;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -287,6 +297,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.yoavsapir.bubblelab;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ADMOB_PRODUCTION";
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK";
 				TARGETED_DEVICE_FAMILY = 1;

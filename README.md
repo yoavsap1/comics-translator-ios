@@ -1,16 +1,22 @@
 # Comics Translator for iPhone
 
-Translate comic pages on your iPhone with on-device text recognition and Apple Translation. Import images or CBZ and ZIP archives, then read translated pages in the app.
+Translate comic pages on your iPhone with on-device text recognition and Apple Translation. Import images or CBZ, CBR, ZIP and RAR archives. Read the translated pages in the app or export a copy.
 
-[Support](docs/support.md) · [Privacy](docs/privacy.md)
+[Support](docs/support-ads.md) · [Privacy](docs/privacy-ads.md) · [AdMob integration](test_app/Sources/MobileAdsService.swift) · [Archive import](test_app/Sources/ComicImport.swift)
 
-Version 1.0 (23) is a source preview. App Store distribution and training data rights remain under review. Original code is licensed under GNU AGPL v3, without warranty. See LICENSE. This candidate removes advertising and RAR support from build 22. ZIPFoundation is MIT licensed. See test_app/Resources/Retro/Notices.txt for software notices and Pepper&Carrot artwork credits, and test_app/Resources/ComicFonts/OFL.txt under Resources for the font license.
+## Version 1.0 (25)
+
+This source corresponds to the ad-supported build. It includes adaptive banners, a translation interstitial, consent controls and ad reporting. The public project substitutes Google sample identifiers for the live AdMob identifiers and omits the development team setting. The compiled detector has sanitized metadata and identical weights. Three unused artwork files are excluded. The earlier ad-free build has separate [support](docs/support.md) and [privacy](docs/privacy.md) pages.
 
 ## Build
 
-Open BubbleLab.xcodeproj in Xcode 26.6, resolve the pinned ZIPFoundation package and select BubbleLab. For a personal device build choose your team and a unique bundle identifier. Use a separate identifier to avoid replacing an installed app. For a simulator build no team is needed. The compiled detector is included. No comics, Python environment or server are needed to compile.
+Open BubbleLab.xcodeproj in Xcode 26.6, resolve the pinned Swift packages and select the BubbleLab scheme. Choose an iPhone simulator running iOS 18 or later. For a physical device, select your own signing team and unique bundle identifier. No Python installation, server or training dataset is needed to build the app.
 
-For distribution set SOURCE_CODE_URL to the public source for this exact release and PRIVACY_POLICY_URL to the published policy in Xcode build settings. Empty values hide the links. Confirm both in Settings after archiving.
+All public configurations use test ads. For your own deployment, set GADApplicationIdentifier in test_app/Info.plist and replace the banner and translation IDs only inside the ADMOB_PRODUCTION branch of MobileAdsService.swift. Configure consent messages in your AdMob account and update the support and privacy links in ComicHome.swift. Keep test units for development and simulators.
+
+## Licensing
+
+Original app code is provided under [GNU AGPL v3](LICENSE) without warranty. The Xcode project fetches Google Mobile Ads, User Messaging Platform, ZIPFoundation and Unrar.swift. Third-party components retain their own terms. See the [software and artwork notices](test_app/Resources/Retro/Notices.txt) including the UnRAR restrictions, [font license](test_app/Resources/ComicFonts/OFL.txt) and [Google SDK terms](https://developers.google.com/admob/ios/download). App Store distribution compatibility and training data rights remain under review.
 
 ## Detector
 
