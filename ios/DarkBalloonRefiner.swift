@@ -76,7 +76,7 @@ enum DarkBalloonRefiner {
 
   static func refine(_ page: BubblePageResult) throws -> BubblePageResult {
     let start = ProcessInfo.processInfo.systemUptime
-    let sampled = page.detections.map { sample($0, page.image) }
+    let sampled = page.detections.map { $0.isOverlayCaption ? nil : sample($0, page.image) }
     let seeds = sampled.compactMap { $0 }
     func dominant(pale: Bool) -> (RGB, Int)? {
       let colors = seeds.filter { ($0.luminance >= 180) == pale }
@@ -176,7 +176,7 @@ enum DarkBalloonRefiner {
     for (i, old) in page.detections.enumerated() {
       // Pale candidates must pass the interior overlap test below, even
       // when a busy rim skews the color histogram of a coarse model box.
-      guard old.paperLettering == nil else { continue }
+      guard !old.isOverlayCaption, old.paperLettering == nil else { continue }
       if let anchors, !anchors.contains(i) { continue }
       let b = old.maskBounds
       let width = Int(b.width)
@@ -288,7 +288,7 @@ enum DarkBalloonRefiner {
       BubbleDetection(
         id: i + 1, kind: d.kind, confidence: d.confidence, box: d.box, maskBounds: d.maskBounds,
         mask: d.mask, overlay: d.overlay, isFramedCaption: d.isFramedCaption,
-        paperLettering: d.paperLettering)
+        isOverlayCaption: d.isOverlayCaption, paperLettering: d.paperLettering)
     }
     return BubblePageResult(image: page.image, detections: results, timing: page.timing)
   }

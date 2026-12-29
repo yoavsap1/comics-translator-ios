@@ -1,0 +1,40 @@
+{
+  "parameters": {
+    "imgsz": 960,
+    "mask_ratio": 2,
+    "overlap_mask": false,
+    "epochs": 12,
+    "batch": 2,
+    "nbs": 2,
+    "optimizer": "AdamW",
+    "lr0": 0.0001,
+    "warmup_epochs": 0,
+    "workers": 0,
+    "cache": false,
+    "amp": false,
+    "mosaic": 0,
+    "mixup": 0,
+    "copy_paste": 0,
+    "fliplr": 0,
+    "flipud": 0,
+    "scale": 0,
+    "translate": 0,
+    "degrees": 0,
+    "shear": 0,
+    "perspective": 0,
+    "rect": false,
+    "seed": 42,
+    "deterministic": true,
+    "plots": false,
+    "save_period": -1
+  },
+  "adapter_sha256": "532bdef779935f22982c32ee0501adfddb14452b209a75b6e75a17e79358d724",
+  "runner_sha256": "fae8bc737602794bbe0b77118793a69bd32b79ff12239a411f30193d49adb67e",
+  "ultralytics_version": "8.4.176",
+  "device": "mps",
+  "model": {
+    "sha256": "1caa81c0195412efa411b632bcfb8c184939dddb6ae41f6a80c41b211ff257c3",
+    "initialization": "pretrained_segmentation_backbone_new_panel_head",
+    "name": "yolo11s-seg.pt"
+  }
+}

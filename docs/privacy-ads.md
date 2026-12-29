@@ -5,7 +5,7 @@ This policy covers the edition that displays Google AdMob ads. The [ad-free sour
 
 ## Your books
 
-Comics Translator imports the files or images you select. It stores copies, translations, reading progress and preferences on your device. Bubble detection, text recognition and translation run on the device. Apple may download language packs. The app does not send your comic pages or their text to the developer or to AdMob.
+Comics Translator imports the files or images you select. It stores copies, translations, reading progress and preferences on your device. Panel detection, bubble detection, text recognition and translation run on the device. Apple may download language packs. The app does not send your comic pages or their text to the developer or to AdMob.
 
 Delete a book in the library to remove its local copy and translations. Removing the app deletes its local data. Manage original files, shared copies and device backups separately. Device backup and file sharing settings may make copies available outside the app.
 

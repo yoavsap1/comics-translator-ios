@@ -5,9 +5,9 @@ import Foundation
 /// Raw detections are left intact for the model parity tests and the lab switch.
 enum BubbleMaskRefiner {
     struct Stats {
-        var redundant = 0, splits = 0, overlaps = 0, repairs = 0
+        var excluded = 0, redundant = 0, splits = 0, overlaps = 0, repairs = 0
         var summary: String {
-            "\(splits) splits · \(redundant) duplicates removed · \(overlaps) overlaps resolved · \(repairs) mask repairs"
+            "\(excluded) non-dialogue excluded · \(splits) splits · \(redundant) duplicates removed · \(overlaps) overlaps resolved · \(repairs) mask repairs"
         }
     }
 
@@ -75,10 +75,85 @@ enum BubbleMaskRefiner {
         }
     }
 
+    // A row of isolated dark labels on one dark strip is common on credits
+    // and cover indexes. Require a page-wide grid and dark gaps between labels.
+    private static func labelStrip(_ page: BubblePageResult) -> Bool {
+        let boxes = page.detections.map(\.box).sorted { $0.minX < $1.minX }
+        let w = CGFloat(page.image.width), h = CGFloat(page.image.height)
+        guard boxes.count >= 3, page.detections.allSatisfy({ $0.kind == .narration }),
+              let first = boxes.first, let last = boxes.last,
+              first.minX < w * 0.15, last.maxX > w * 0.85,
+              boxes.allSatisfy({ abs($0.midY-first.midY) < first.height * 0.45 &&
+                  $0.height < h * 0.07 && $0.width < w * 0.32 }) else { return false }
+        let band = CGRect(x: 0, y: first.midY-first.height*0.3, width: w, height: first.height*0.6).integral
+        guard band.minY >= 0, band.maxY <= h, let values = gray(page.image, band) else { return false }
+        var gaps = 0
+        for (a,b) in zip(boxes, boxes.dropFirst()) where b.minX-a.maxX > w*0.008 {
+            gaps += 1
+            let x = Int((a.maxX+b.minX)/2)
+            let dark = (0..<Int(band.height)).filter { values[$0 * Int(w) + x] < 95 }.count
+            if dark * 4 < Int(band.height) * 3 { return false }
+        }
+        return gaps >= 2 && values.filter { $0 < 100 }.count * 4 > values.count * 3
+    }
+
+    private static func nonDialogue(_ page: BubblePageResult) -> Set<Int> {
+        let all = page.detections
+        if labelStrip(page) { return Set(all.indices) }
+        var discard = Set<Int>()
+        var portraits = [Int]()
+        for (i,d) in all.enumerated() where d.kind == .speech && d.confidence < 0.9 {
+            let b = d.box.integral, w = Int(b.width), h = Int(b.height)
+            guard w >= 28, h >= 28, b.maxX <= CGFloat(page.image.width), b.maxY <= CGFloat(page.image.height),
+                  b.minX >= 0, b.minY >= 0 else { continue }
+            // Clipped reader controls have a solid black disc with a small
+            // white stop square. Keep ordinary clipped dialogue.
+            if (b.minX == 0 || Int(b.maxX) == page.image.width), w < page.image.width/9,
+               abs(w-h) < h/2, let pixels = gray(page.image,b) {
+                let radius = Double(h)*0.19
+                let cx = b.minX == 0 ? w-Int(Double(h)*0.69) : Int(Double(h)*0.69)
+                let cy = h/2
+                if cx > Int(radius), cx + Int(radius) < w,
+                   pixels[cy*w+cx] > 230,
+                   (0..<24).allSatisfy({ k in
+                       let angle = Double(k) * .pi/12
+                       return pixels[(cy+Int(radius*sin(angle)))*w+cx+Int(radius*cos(angle))] < 35
+                   }) { discard.insert(i) }
+            }
+            // Repeated white circular rims with complex, mostly nonwhite
+            // interiors are cast portraits. Require several of the same size.
+            guard abs(w-h) < w/10, d.confidence < 0.8, let pixels = gray(page.image,b) else { continue }
+            var rim = 0, pale = 0
+            for y in 0..<h {
+                for x in 0..<w where pixels[y*w+x] > 220 {
+                    let dx = Double(x)/Double(w)-0.5, dy = Double(y)/Double(h)-0.5
+                    let r = dx*dx+dy*dy
+                    if r > 0.14 && r < 0.23 { rim += 1 }
+                    if r < 0.12 { pale += 1 }
+                }
+            }
+            if rim * 10 > w*h && pale * 12 < w*h { portraits.append(i) }
+        }
+        let grid = portraits.filter { i in
+            portraits.filter { abs(all[$0].box.width/all[i].box.width-1) < 0.12 }.count >= 3
+        }
+        if grid.count >= 3 {
+            discard.formUnion(grid)
+            for (i,d) in all.enumerated() where d.kind == .narration && d.confidence < 0.65 {
+                if let p = gray(page.image,d.maskBounds), p.filter({$0 > 145}).count * 30 < p.count {
+                    discard.insert(i)
+                }
+            }
+        }
+        return discard
+    }
+
     static func refine(_ page: BubblePageResult) throws -> (BubblePageResult, Stats) {
         let start = ProcessInfo.processInfo.systemUptime
         var stats = Stats()
-        var regions = page.detections.map(Region.init)
+        let excluded = nonDialogue(page)
+        stats.excluded = excluded.count
+        var regions = page.detections.indices.filter { !excluded.contains($0) }.map { Region(page.detections[$0]) }
         let areas = regions.map(\.area)
         let indices = regions.indices.sorted {
             let a = regions[$0].source.confidence
@@ -125,6 +200,21 @@ enum BubbleMaskRefiner {
                 if common * 100 >= areas[j] * 82 { drop.insert(j) }
             }
         }
+        // Two offset masks can cover one balloon when a third balloon
+        // overlaps one of them. Keep the mask less contaminated by its neighbor.
+        for i in speech where !drop.contains(i) && regions[i].source.confidence < 0.85 {
+            let a = regions[i]
+            let neighbors = speech.filter { $0 != i && !drop.contains($0) && a.bounds.intersects(regions[$0].bounds) }
+            for j in neighbors where areas[j] * 10 >= areas[i] * 8 {
+                let b = regions[j]
+                guard a.shared(with:b).count * 100 >= max(areas[i],areas[j]) * 55 else { continue }
+                if neighbors.contains(where: { k in
+                    k != j && regions[k].source.confidence > a.source.confidence &&
+                    a.shared(with:regions[k]).count * 5 > areas[i] * 2 &&
+                    b.shared(with:regions[k]).count * 4 < areas[j]
+                }) { drop.insert(i); break }
+            }
+        }
         stats.redundant = drop.count
         regions = regions.indices.filter { !drop.contains($0) }.map { regions[$0] }
         for i in regions.indices where regions[i].source.kind == .speech {
@@ -156,7 +246,7 @@ enum BubbleMaskRefiner {
         return (BubblePageResult(image: page.image, detections: output, timing: timing), stats)
     }
 
-    private static func gray(_ image: CGImage, _ rect: CGRect) -> [UInt8]? {
+    static func gray(_ image: CGImage, _ rect: CGRect) -> [UInt8]? {
         let w = Int(rect.width)
         let h = Int(rect.height)
         guard w * h <= 3_000_000, let crop = image.cropping(to: rect),

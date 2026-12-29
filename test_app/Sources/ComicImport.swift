@@ -1,8 +1,9 @@
 import Foundation
 import ImageIO
+import CoreGraphics
 import UniformTypeIdentifiers
 import ZIPFoundation
-import Unrar
+import Cunrar
 
 struct Comic: Codable, Identifiable, Sendable {
     let id: UUID
@@ -25,11 +26,16 @@ struct Comic: Codable, Identifiable, Sendable {
     func commitImport() throws {
         guard isPending else { return }
         try FileManager.default.moveItem(at: pending, to: folder.appending(path: "book.json"))
+        recordOpened()
+    }
+
+    func recordOpened() {
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "opened-" + id.uuidString)
     }
 
     static func removeBook(at directory: URL) throws {
         try FileManager.default.removeItem(at: directory)
-        for key in ["page-", "opened-", "bookTarget-", "bookSource-"] {
+        for key in ["page-", "opened-", "bookTarget-", "bookSource-", "bookDetected-", "panelReader-", "readerRTL-", "panelPosition-"] {
             UserDefaults.standard.removeObject(forKey: key + directory.lastPathComponent)
         }
     }
@@ -67,37 +73,79 @@ struct Comic: Codable, Identifiable, Sendable {
         return result
     }
 
-    func export(version: String?) throws -> URL {
+    enum ExportFormat: String, Sendable {
+        case cbz, pdf, zip, image, png, jpeg
+    }
+
+    func export(version: String?, format: ExportFormat, pageIndex: Int? = nil) throws -> URL {
+        guard count > 0, (0..<count).contains(pageIndex ?? 0) else { throw ComicIssue.invalid }
+        let indices = pageIndex.map { $0..<($0 + 1) } ?? 0..<count
         let fm = FileManager.default
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
             let clean = title.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters))
                 .joined(separator: "-").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-            let base = (clean.isEmpty ? "Comic" : String(clean.unicodeScalars.prefix(45))) + (version.map { " - " + $0 } ?? "")
-            let output = directory.appending(path: base + ".cbz")
-            let archive: ZIPFoundation.Archive?
-            if count > 1 {
-                let writer: ZIPFoundation.Archive = try ZIPFoundation.Archive(url: output, accessMode: .create)
-                archive = writer
-            } else { archive = nil }
-            for index in 0..<count {
-                try Task.checkCancellation()
-                var input = page(index)
+            let base = (clean.isEmpty ? "Comic" : String(clean.unicodeScalars.prefix(45)))
+                + (version.map { " - " + $0 } ?? "")
+                + (pageIndex.map { String(format: " - %04d", $0 + 1) } ?? "")
+            func input(_ index: Int) -> URL {
                 if let version {
                     let rendered = folder.appending(path: "\(index)-\(version).png")
-                    if fm.fileExists(atPath: rendered.path) { input = rendered }
+                    if fm.fileExists(atPath: rendered.path) { return rendered }
                 }
-                guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+                return page(index)
+            }
+            func fileExtension(_ url: URL) throws -> String {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let type = CGImageSourceGetType(source),
                       let ext = UTType(type as String)?.preferredFilenameExtension else { throw ComicIssue.invalid }
-                if let archive {
-                    try archive.addEntry(with: String(format: "%04d.", index+1) + ext, fileURL: input)
-                } else {
-                    let image = directory.appending(path: base + "." + ext)
-                    try fm.copyItem(at: input, to: image)
-                    return image
+                return ext
+            }
+
+            try Task.checkCancellation()
+            let output = directory.appending(path: base + "." + format.rawValue)
+            switch format {
+            case .cbz, .zip:
+                let archive = try ZIPFoundation.Archive(url: output, accessMode: .create)
+                for index in indices {
+                    try Task.checkCancellation()
+                    let url = input(index)
+                    let name = try String(format: "%04d.", index + 1) + fileExtension(url)
+                    try archive.addEntry(with: name, fileURL: url)
                 }
+            case .pdf:
+                guard let pdf = CGContext(output as CFURL, mediaBox: nil, nil) else { throw ComicIssue.exportFailed }
+                for index in indices {
+                    try Task.checkCancellation()
+                    // Bound decoded image memory to one page even for long books.
+                    try autoreleasepool {
+                        let image = try Self.exportImage(input(index))
+                        var bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                        let box = Data(bytes: &bounds, count: MemoryLayout<CGRect>.size)
+                        pdf.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
+                        pdf.draw(image, in: bounds)
+                        pdf.endPDFPage()
+                    }
+                }
+                pdf.closePDF()
+                guard CGPDFDocument(output as CFURL)?.numberOfPages == indices.count else { throw ComicIssue.exportFailed }
+            case .image, .png, .jpeg:
+                guard indices.count == 1 else { throw ComicIssue.invalid }
+                let url = input(indices.lowerBound)
+                let ext = try fileExtension(url)
+                if format == .image || (format == .jpeg && ["jpg", "jpeg"].contains(ext)) || (format == .png && ext == "png") {
+                    let copy = directory.appending(path: base + "." + ext)
+                    try fm.copyItem(at: url, to: copy)
+                    return copy
+                }
+                let type: UTType = format == .png ? .png : .jpeg
+                let image = try Self.exportImage(url)
+                guard let writer = CGImageDestinationCreateWithURL(output as CFURL, type.identifier as CFString, 1, nil)
+                else { throw ComicIssue.exportFailed }
+                let options = [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary
+                CGImageDestinationAddImage(writer, image, format == .jpeg ? options : nil)
+                guard CGImageDestinationFinalize(writer) else { throw ComicIssue.exportFailed }
             }
             return output
         } catch {
@@ -106,17 +154,42 @@ struct Comic: Codable, Identifiable, Sendable {
         }
     }
 
+    private static func exportImage(_ url: URL) throws -> CGImage {
+        // Apply EXIF orientation at full resolution without the reader's display crop.
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw ComicIssue.invalid }
+        let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        if (info?[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
+           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            return image
+        }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true
+              ] as CFDictionary) else { throw ComicIssue.invalid }
+        return image
+    }
+
     static func library() throws -> [Comic] {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            .compactMap { url in
-                guard let data = try? Data(contentsOf: url.appending(path: "book.json")) else { return nil }
-                return try? JSONDecoder().decode(Comic.self, from: data)
-            }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let folders = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])
+        // Take one timestamp per book before sorting. Renaming a book rewrites
+        // book.json, so use its folder's creation date for older imports.
+        let entries = folders.compactMap { url -> (book: Comic, recent: TimeInterval)? in
+            guard let data = try? Data(contentsOf: url.appending(path: "book.json")),
+                  let book = try? JSONDecoder().decode(Comic.self, from: data) else { return nil }
+            let opened = UserDefaults.standard.double(forKey: "opened-" + book.id.uuidString)
+            let imported = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+            return (book, max(opened, imported?.timeIntervalSince1970 ?? 0))
+        }
+        return entries.sorted {
+            $0.recent == $1.recent ? ordered($0.book, $1.book) : $0.recent > $1.recent
+        }.map(\.book)
     }
 }
 
 enum ComicIssue: String, LocalizedError {
+    case exportFailed = "Couldn’t save the export. Check available storage and try again."
     case invalid = "This comic contains an unreadable page or no supported images."
     case limit = "Import up to 2,000 pages, 64 MB per page and 2 GB per book."
     case protectedFile = "Use a single archive without password protection."
@@ -136,7 +209,7 @@ struct ComicImport {
     }
     func discard() { try? FileManager.default.removeItem(at: staging) }
 
-    mutating func append(_ data: Data) throws {
+    mutating func append(_ data: Data, prefix: String = "") throws {
         try Task.checkCancellation()
         bytes += data.count
         guard count < 2000, data.count <= Self.pageLimit, bytes <= 2_147_483_648 else { throw ComicIssue.limit }
@@ -144,7 +217,7 @@ struct ComicImport {
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
               w > 0, h > 0, w <= 64_000_000 / h else { throw ComicIssue.invalid }
-        try data.write(to: staging.appending(path: String(count)))
+        try data.write(to: staging.appending(path: prefix + String(count)))
         count += 1
     }
 
@@ -163,6 +236,67 @@ struct ComicImport {
             && ["jpg","jpeg","png","webp","gif","bmp","heic","avif","tif","tiff"].contains((path as NSString).pathExtension.lowercased())
     }
 
+    private final class RARBuffer {
+        var data = Data()
+        let size: Int
+        init(size: Int) {
+            self.size = size
+            data.reserveCapacity(size)
+        }
+    }
+
+    // Unrar.Archive.extract starts a new scan per page. Keep one native cursor
+    // and sort the staged files afterwards, including for solid archives.
+    private mutating func readRAR(_ url: URL) throws {
+        var flags = RAROpenArchiveDataEx()
+        flags.OpenMode = UInt32(RAR_OM_EXTRACT)
+        let handle = url.withUnsafeFileSystemRepresentation { path in
+            flags.ArcName = UnsafeMutablePointer(mutating: path)
+            return RAROpenArchiveEx(&flags)
+        }
+        guard let handle else { throw ComicIssue.invalid }
+        defer { RARCloseArchive(handle) }
+        guard flags.Flags & UInt32(ROADF_VOLUME | ROADF_ENCHEADERS) == 0 else { throw ComicIssue.protectedFile }
+
+        var names: [String] = []
+        var header = RARHeaderDataEx()
+        while true {
+            try Task.checkCancellation()
+            let status = RARReadHeaderEx(handle, &header)
+            if status == ERAR_END_ARCHIVE { break }
+            guard status == ERAR_SUCCESS else { throw ComicIssue.invalid }
+            let name = withUnsafePointer(to: &header.FileName.0) { String(cString: $0) }
+            guard header.Flags & UInt32(RHDF_DIRECTORY) == 0, Self.image(name) else {
+                guard RARProcessFile(handle, RAR_SKIP, nil, nil) == ERAR_SUCCESS else { throw ComicIssue.invalid }
+                continue
+            }
+            guard header.Flags & UInt32(RHDF_ENCRYPTED) == 0 else { throw ComicIssue.protectedFile }
+            guard header.UnpSizeHigh == 0, header.UnpSize <= Self.pageLimit,
+                  count < 2000, bytes + Int(header.UnpSize) <= 2_147_483_648 else { throw ComicIssue.limit }
+            let buffer = RARBuffer(size: Int(header.UnpSize))
+            // TEST verifies the checksum and delivers bytes without writing archive paths.
+            RARSetCallback(handle, { message, context, address, length in
+                guard message == UCM_PROCESSDATA.rawValue,
+                      let pointer = UnsafeRawPointer(bitPattern: context),
+                      let chunk = UnsafePointer<UInt8>(bitPattern: address) else { return -1 }
+                let buffer = Unmanaged<RARBuffer>.fromOpaque(pointer).takeUnretainedValue()
+                guard length >= 0, length <= buffer.size - buffer.data.count else { return -1 }
+                buffer.data.append(chunk, count: length)
+                return 0
+            }, Int(bitPattern: Unmanaged.passUnretained(buffer).toOpaque()))
+            let result = RARProcessFile(handle, RAR_TEST, nil, nil)
+            RARSetCallback(handle, nil, 0)
+            guard result == ERAR_SUCCESS, buffer.data.count == buffer.size else { throw ComicIssue.invalid }
+            try append(buffer.data, prefix: "rar-")
+            names.append(name)
+        }
+        let order = names.indices.sorted { names[$0].localizedStandardCompare(names[$1]) == .orderedAscending }
+        for (index, original) in order.enumerated() {
+            try FileManager.default.moveItem(at: staging.appending(path: "rar-\(original)"),
+                                             to: staging.appending(path: String(index)))
+        }
+    }
+
     static func archive(_ url: URL) throws -> Comic {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -172,21 +306,7 @@ struct ComicImport {
         defer { try? handle.close() }
         let magic = try handle.read(upToCount: 4) ?? Data()
         if magic == Data("Rar!".utf8) {
-            let rar = try Unrar.Archive(fileURL: url)
-            guard !rar.isVolume, !rar.isHeaderEncrypted else { throw ComicIssue.protectedFile }
-            let entries = try rar.entries().filter { !$0.directory && image($0.fileName) }
-                .sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
-            for entry in entries {
-                guard !entry.encrypted else { throw ComicIssue.protectedFile }
-                guard entry.uncompressedSize <= pageLimit else { throw ComicIssue.limit }
-                var data = Data()
-                try rar.extract(entry) { chunk, progress in
-                    if data.count + chunk.count > pageLimit { progress.cancel() }
-                    else { data.append(chunk) }
-                }
-                guard data.count == entry.uncompressedSize else { throw ComicIssue.invalid }
-                try job.append(data)
-            }
+            try job.readRAR(url)
         } else {
             let zip = try ZIPFoundation.Archive(url: url, accessMode: .read)
             let entries = zip.filter { $0.type == .file && image($0.path) }
@@ -194,7 +314,8 @@ struct ComicImport {
             for entry in entries {
                 guard entry.uncompressedSize <= pageLimit else { throw ComicIssue.limit }
                 var data = Data()
-                let checksum = try zip.extract(entry) { chunk in
+                data.reserveCapacity(Int(entry.uncompressedSize))
+                let checksum = try zip.extract(entry, bufferSize: 256 * 1024) { chunk in
                     guard data.count + chunk.count <= pageLimit else { throw ComicIssue.limit }
                     data.append(chunk)
                 }

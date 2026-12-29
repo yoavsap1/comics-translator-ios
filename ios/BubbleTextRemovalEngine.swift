@@ -224,6 +224,12 @@ public final class BubbleTextRemovalEngine {
                 let text = reads[bubble.id]
                 let seed=BubbleRemoval(bubbleID:bubble.id,status:.skipped,changedPixels:0,backgroundRGB:nil,residualInkPixels:0,
                                        recoveredComponents:0,usedLocalPaint:false,interiorRecoveredComponents:0,note:nil)
+                if bubble.isOverlayCaption {
+                    records.append(BubbleRemoval(bubbleID:bubble.id,status:.skipped,changedPixels:0,
+                        backgroundRGB:nil,residualInkPixels:0,recoveredComponents:0,usedLocalPaint:false,
+                        interiorRecoveredComponents:0,note:"Text over artwork. Original retained."))
+                    return
+                }
                 if let ink = bubble.paperLettering {
                     guard let text, text.error == nil, !ink.rows.isEmpty,
                         ink.rows.allSatisfy({ row in

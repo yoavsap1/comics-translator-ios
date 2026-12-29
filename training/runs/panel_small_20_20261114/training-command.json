@@ -1,0 +1,17 @@
+[
+  "python3",
+  "-u",
+  "-m",
+  "pipeline_v2.training.train_panel_pilot",
+  "--pilot",
+  "outputs/pipeline_v2/panel_small_20_20261114/pilot",
+  "--approval",
+  "outputs/pipeline_v2/panel_small_20_20261114/pilot/human-approval.json",
+  "--model",
+  "models/pretrained/yolo11s-seg.pt",
+  "--output",
+  "outputs/pipeline_v2/panel_small_20_20261114/training",
+  "--initialize-panel-head",
+  "--device",
+  "mps"
+]

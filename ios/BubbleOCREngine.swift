@@ -143,7 +143,8 @@ public final class BubbleOCREngine: Sendable {
                     }
                     if let i = matches.first {
                         if matches.count == 1, !lettering.lightOnDark,
-                            let retry = checkEnding(lines[i], row: row, in: prepared, box: box, language: language) {
+                            let retry = checkEllipsis(lines[i], row: row, in: prepared, box: box, language: language)
+                                ?? checkEnding(lines[i], row: row, in: prepared, box: box, language: language) {
                             lines[i] = retry
                         }
                         continue
@@ -170,6 +171,32 @@ public final class BubbleOCREngine: Sendable {
                 bubbleID: bubble.id, lines: [], cropBox: box.isNull ? .zero : box,
                 seconds: ProcessInfo.processInfo.systemUptime - began, error: error.localizedDescription)
         }
+    }
+
+    // On small italic text the last dot of an ellipsis can touch a
+    // capital I and form a hook. Retry without the punctuation only for
+    // that ambiguous prefix. Both reads must preserve the entire suffix.
+    private func checkEllipsis(_ line: OCRLine, row: CGRect, in prepared: CGImage,
+                               box: CGRect, language: String) -> OCRLine? {
+        guard language == "en-US", (8...18).contains(row.height), row.width > 3*row.height,
+              line.text.hasPrefix("..J"), line.text.dropFirst(3).first?.isUppercase == true
+        else { return nil }
+        let area = CGRect(x: row.minX + row.height, y: row.minY - 1,
+                          width: row.width - row.height + 2, height: row.height + 2)
+            .integral.intersection(box)
+        guard !area.isEmpty,
+              let strip = prepared.cropping(to: area.offsetBy(dx: -box.minX, dy: -box.minY))
+        else { return nil }
+        let expected = "I" + line.text.dropFirst(3)
+        var words = [OCRWord]()
+        for scale: CGFloat in [3, 4] {
+            guard let lines = try? recognizeCrop(strip, sourceBox: area, language: language,
+                      enlargement: scale, correction: true),
+                  lines.count == 1, lines[0].confidence >= 0.75, lines[0].text == expected
+            else { return nil }
+            words = lines[0].words
+        }
+        return OCRLine(text: "..." + expected, confidence: min(0.89,line.confidence), box: row, words: words)
     }
 
     // A terminal dot can blur into the stem on small lettering. Only
@@ -343,6 +370,67 @@ public final class BubbleOCREngine: Sendable {
         return rows.flatMap { $0.sorted { $0.box.minX < $1.box.minX } }
     }
 
+    // Some comic fonts bracket a sound with three short, detached rays.
+    // They resemble S/E at small sizes. Only suppress paired marks in the
+    // Vision copy, leaving the original ink and cleanup geometry intact.
+    private static func maskEmphasis(_ row: CGRect, pixels: UnsafeMutablePointer<UInt8>, stride: Int) {
+        let w = Int(row.width), h = Int(row.height)
+        guard (8...22).contains(h), w >= 3*h, w <= 32*h else { return }
+        let base = Int(row.minY)*stride + Int(row.minX)
+        var ink = [Bool](repeating: false, count:w*h)
+        for i in ink.indices {
+            let p = (base + (i/w)*stride + i%w)*4
+            ink[i] = Int(pixels[p])*3 + Int(pixels[p+1])*6 + Int(pixels[p+2]) < 900
+        }
+        var fragments = [CGRect]()
+        var queue = [Int]()
+        for i in ink.indices where ink[i] {
+            queue.removeAll(keepingCapacity: true)
+            func add(_ j: Int) {
+                if ink[j] { queue.append(j); ink[j] = false }
+            }
+            add(i)
+            var k = 0
+            var rect = CGRect.null
+            while k < queue.count {
+                let j = queue[k], x = j%w, y = j/w
+                k += 1
+                rect = rect.union(CGRect(x:x,y:y,width:1,height:1))
+                if x>0 { add(j-1) }
+                if x+1<w { add(j+1) }
+                if y>0 { add(j-w) }
+                if y+1<h { add(j+w) }
+            }
+            if k >= 2, rect.height <= row.height*0.32, rect.width <= row.height*0.55 {
+                fragments.append(rect)
+            }
+        }
+        guard (6...36).contains(fragments.count) else { return }
+        let upper = fragments.filter { $0.midY < row.height*0.33 }
+        let lower = fragments.filter { $0.midY > row.height*0.67 }
+        var marks = [[CGRect]]()
+        for mid in fragments where abs(mid.midY-row.height/2) < row.height*0.15 && mid.width>=3 {
+            guard let top = upper.first(where: { abs($0.midX-mid.midX) <= row.height*0.24 && $0.maxY < mid.minY }),
+                  let bottom = lower.first(where: { abs($0.midX-mid.midX) <= row.height*0.24 && $0.minY > mid.maxY })
+            else { continue }
+            marks.append([mid,top,bottom])
+        }
+        guard marks.count == 2, abs(marks[0][0].midX-marks[1][0].midX) >= 2*row.height else { return }
+        for group in marks {
+            for rect in group {
+                let area = rect.insetBy(dx:-1,dy:-1).intersection(CGRect(x:0,y:0,width:w,height:h))
+                for y in Int(area.minY)..<Int(area.maxY) {
+                    for x in Int(area.minX)..<Int(area.maxX) {
+                        let p = (base+y*stride+x)*4
+                        pixels[p] = 255
+                        pixels[p+1] = 255
+                        pixels[p+2] = 255
+                    }
+                }
+            }
+        }
+    }
+
     /// Explicit top-left row indexing matches BubbleDetectorEngine's mask representation.
     static func maskedCrop(_ crop: CGImage, sourceBox: CGRect, bubble: BubbleDetection) throws -> CGImage {
         let w = crop.width
@@ -389,6 +477,14 @@ public final class BubbleOCREngine: Sendable {
                         pixels[i+2] = gray
                     }
                 }
+            }
+        }
+        if bubble.kind == .speech, bubble.isFramedCaption, let ink = bubble.paperLettering, !ink.lightOnDark {
+            for row in ink.rows {
+                let area = row.offsetBy(dx: -sourceBox.minX, dy: -sourceBox.minY)
+                    .insetBy(dx: -1, dy: 0).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                guard !area.isEmpty else { continue }
+                maskEmphasis(area, pixels: pixels, stride: w)
             }
         }
         guard let image = context.makeImage() else { throw OCRError.imagePreparation }

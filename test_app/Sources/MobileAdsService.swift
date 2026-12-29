@@ -1,4 +1,22 @@
 import SwiftUI
+#if targetEnvironment(macCatalyst)
+// The mobile ad SDK only ships iOS and iOS Simulator frameworks.
+@MainActor
+final class MobileAdsService: ObservableObject {
+    static let shared = MobileAdsService()
+    let privacyRequired = false
+    let privacyError: String? = nil
+    func configure() async {}
+    func privacyOptions() async {}
+    func preload() {}
+    func presentForTranslation(cancelled: () -> Bool) async {}
+}
+
+struct AdBanner: View {
+    var atScreenTop = false
+    var body: some View { EmptyView() }
+}
+#else
 import GoogleMobileAds
 import UserMessagingPlatform
 
@@ -59,7 +77,9 @@ final class MobileAdsService: NSObject, ObservableObject, FullScreenContentDeleg
 
     private func applyConsent() async {
         privacyRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-        guard ConsentInformation.shared.canRequestAds else { return }
+        guard ConsentInformation.shared.canRequestAds else {
+            return
+        }
         if !sdkStarted {
             let config = MobileAds.shared.requestConfiguration
             config.publisherPrivacyPersonalizationState = .disabled
@@ -150,36 +170,88 @@ struct AdBanner: View {
 
     var body: some View {
         if ads.enabled {
-            let size = largeAnchoredAdaptiveBanner(width: max(320, width))
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: width >= 320 ? size.size.height : 0)
-                .onGeometryChange(for: CGFloat.self) { min(728, floor($0.size.width)) } action: { width = $0 }
-                .overlay {
-                    if width >= 320 {
-                        GoogleBanner(size: size)
-                            .frame(width: width, height: size.size.height)
-                            .id(size.size.debugDescription)
-                    }
+            VStack(spacing: 0) {
+                if width >= 320 {
+                    BannerSlot(width: width, atScreenTop: atScreenTop)
+                        .id(width)
                 }
-                .background {
-                    if atScreenTop {
-                        Color(uiColor: .systemBackground).ignoresSafeArea(.container, edges: .top)
-                    }
-                }
-                .padding(.top, atScreenTop ? 0 : 12)
-                .padding(.bottom, 12)
+            }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { min(728, floor($0.size.width)) } action: { width = $0 }
         }
     }
 }
 
-private struct GoogleBanner: UIViewRepresentable {
-    let size: AdSize
-    func makeUIView(context: Context) -> BannerView {
-        let banner = BannerView(adSize: size)
-        banner.adUnitID = Units.banner
-        banner.load(Request())
-        return banner
+private struct BannerSlot: View {
+    let width: CGFloat
+    let atScreenTop: Bool
+    @StateObject private var loader = BannerLoader()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        let size = largeAnchoredAdaptiveBanner(width: width)
+        Color.clear
+            .frame(height: loader.ready ? size.size.height : 0)
+            .overlay {
+                if loader.ready, let banner = loader.banner {
+                    GoogleBanner(banner: banner)
+                        .frame(width: width, height: size.size.height)
+                }
+            }
+            .background {
+                if loader.ready && atScreenTop {
+                    Color(uiColor: .systemBackground).ignoresSafeArea(.container, edges: .top)
+                }
+            }
+            .padding(.top, loader.ready && !atScreenTop ? 12 : 0)
+            .padding(.bottom, loader.ready ? 12 : 0)
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    loader.loadIfNeeded(size: size)
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                }
+            }
     }
+}
+
+@MainActor
+private final class BannerLoader: NSObject, ObservableObject, BannerViewDelegate {
+    @Published private(set) var ready = false
+    private(set) var banner: BannerView?
+    private var lastAttempt = Date.distantPast
+
+    func loadIfNeeded(size: AdSize) {
+        let ads = MobileAdsService.shared
+        guard ads.enabled, !ready, Date().timeIntervalSince(lastAttempt) >= 60 else { return }
+        lastAttempt = Date()
+        banner?.delegate = nil
+        let view = BannerView(adSize: size)
+        banner = view
+        view.delegate = self
+        view.adUnitID = Units.banner
+        view.load(Request())
+    }
+
+    func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+        guard bannerView === banner, MobileAdsService.shared.enabled else { return }
+        ready = true
+    }
+
+    func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
+        guard bannerView === banner else { return }
+        ready = false
+        bannerView.delegate = nil
+        banner = nil
+        lastAttempt = Date()
+        let cause = error as NSError
+        print("Banner (\(cause.domain) \(cause.code)): \(cause.localizedDescription)")
+    }
+}
+
+private struct GoogleBanner: UIViewRepresentable {
+    let banner: BannerView
+    func makeUIView(context: Context) -> BannerView { banner }
     func updateUIView(_ uiView: BannerView, context: Context) {}
 }
+#endif

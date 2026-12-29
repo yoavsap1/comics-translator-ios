@@ -54,7 +54,7 @@ actor LabWorker {
     private var currentMode: ComputeMode?
     private let recognizer = BubbleOCREngine()
     private let cleaner = BubbleTextRemovalEngine()
-    private let typesetter = BubbleTypesetEngine()
+    private lazy var typesetter = BubbleTypesetEngine()
     func typeset(_ result: LabResult, translation: BubbleTranslationBatch) throws -> BubbleTypesetPage {
         guard let clean = result.removal else { throw TextRemovalError.raster }
         return try typesetter.render(result.page, ocr: result.ocr, cleaned: clean, translation: translation)
@@ -63,6 +63,12 @@ actor LabWorker {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         return try Data(contentsOf: url)
+    }
+
+    func prepareBookPage(_ url: URL, mode: ComputeMode, confidence: Float, refine: Bool, ocrMode: OCRMode) async throws -> LabResult {
+        try Task.checkCancellation()
+        return try await process(data: readFile(url), mode: mode, confidence: confidence,
+                                 refine: refine, ocrMode: ocrMode, language: "auto", previous: nil)
     }
 
     func process(
@@ -92,6 +98,7 @@ actor LabWorker {
             load = ProcessInfo.processInfo.systemUptime - before
         }
         guard let engine else { throw DetectorError.modelMissing }
+        try Task.checkCancellation()
         let raw = try engine.detect(image, confidence: confidence)
         var result: BubblePageResult
         let refinement: String
@@ -109,8 +116,10 @@ actor LabWorker {
             refinement = "Bubble and caption refinement off"
         }
         print("BubbleLab detection: \(raw.detections.count) raw · \(refinement)")
+        try Task.checkCancellation()
         let (readings, reused) = await recognizer.recognizeChanges(
             result, language: language, mode: ocrMode, previous: prior?.snapshot)
+        try Task.checkCancellation()
         let ocr = language == "auto" ? inferLanguage(readings) : readings
         // Cleanup may extend a speech mask, so retain the exact pre-cleanup OCR inputs.
         let snapshot = OCRSnapshot(page: result, ocr: ocr)

@@ -60,7 +60,6 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
     @Published var mode: ComputeMode = .neural
     @Published var ocrMode: OCRMode = .masked
     @Published var language: OCRLanguage = .english
-    var detectLanguage = false
     @Published private(set) var translationConfig: TranslationSession.Configuration?
     @Published private(set) var targets: [BubbleTranslationTarget] = []
     @Published private(set) var targetID = ""
@@ -80,6 +79,7 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
     private var targetGeneration = UUID()
     private var attempt: TranslationAttempt?
     private var activeSession: TranslationSession?
+    private var bookSession: (source: String, target: BubbleTranslationTarget, session: TranslationSession)?
     private var directTask: Task<Void,Never>?
     private var watchdog: Task<Void,Never>?
     private var previousConfiguration: TranslationSession.Configuration?
@@ -149,12 +149,34 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    // Only publish a prepared page when the previous page has settled.
+    func preparePage(_ url: URL, on processor: LabWorker) -> Task<LabResult, Error> {
+        Task(priority: .userInitiated) { [mode, confidence, refine, ocrMode] in
+            try await processor.prepareBookPage(url, mode: mode, confidence: Float(confidence),
+                                                refine: refine, ocrMode: ocrMode)
+        }
+    }
+
+    func useBookPage(_ page: Task<LabResult, Error>) async {
+        clearTranslation()
+        result = nil
+        error = nil
+        busy = true
+        defer { busy = false }
+        do { result = try await page.value }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func endBook() {
+        bookSession = nil
+    }
+
     // A book advances only after the current translation and lettering both settle.
     private var pageWaiter: CheckedContinuation<Void, Never>?
 
     func translateAndLetter() async {
         guard canTranslate else { return }
-        beginTranslation()
+        beginTranslation(reuseSession: true)
         guard translationInProgress || typesetting else { return }
         await withCheckedContinuation { pageWaiter = $0 }
     }
@@ -165,7 +187,7 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
         waiter?.resume()
     }
 
-    func beginTranslation() {
+    func beginTranslation(reuseSession: Bool = false) {
         guard canTranslate, let page = result?.ocr, let target = selectedTarget else { return }
         let prior = translation
         clearTranslation()
@@ -189,8 +211,14 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
             print("BubbleLab translation start: \(batch.inputs.count) bubbles, installed=\(target.installed), pair \(batch.sourceLanguage)→\(batch.targetLanguage), model=\(target.strategy.rawValue)")
             startWatchdog(run.id)
             if #available(iOS 26.0, *), target.installed {
-                // A fresh non-UI session does not need prepareTranslation() or a download prompt.
-                let session = BubbleTranslationEngine.installedSession(source:source,target:target.language,strategy:target.strategy)
+                // Only directly created sessions can outlive a page's translation task.
+                let session: TranslationSession
+                if reuseSession, let cached = bookSession, cached.source == page.language, cached.target == target {
+                    session = cached.session
+                } else {
+                    session = BubbleTranslationEngine.installedSession(source:source,target:target.language,strategy:target.strategy)
+                    if reuseSession { bookSession = (page.language, target, session) }
+                }
                 directTask = Task { [weak self] in
                     guard let self else { return }
                     await self.performTranslation(session, attemptID:run.id)
@@ -256,6 +284,7 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
         if error == nil, translation?.complete == true { startTypesetting() }
         if !typesetting { finishPage() }
         if stopSession {
+            bookSession = nil
             task?.cancel()
             if #available(iOS 26.0, *), let session {
                 session.cancel()
@@ -359,7 +388,7 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
         clearTranslation()
         busy = true; error = nil
         defer { busy = false }
-        do { result = try await worker.process(data: data, mode: mode, confidence: Float(confidence), refine: refine, ocrMode: ocrMode, language: detectLanguage ? "auto" : language.rawValue, previous: result) }
+        do { result = try await worker.process(data: data, mode: mode, confidence: Float(confidence), refine: refine, ocrMode: ocrMode, language: language.rawValue, previous: result) }
         catch { self.error = error.localizedDescription }
     }
     func reportText() -> String {

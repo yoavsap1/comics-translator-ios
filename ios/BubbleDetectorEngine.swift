@@ -43,6 +43,7 @@ public struct BubbleDetection: Identifiable, Sendable {
     public let mask: Data
     public let overlay: CGImage
     public internal(set) var isFramedCaption = false
+    var isOverlayCaption = false
     var paperLettering: PaperLettering?
     var lightLettering: PaperLettering? {
         guard let ink = paperLettering, ink.lightOnDark else { return nil }
@@ -64,23 +65,24 @@ public struct BubblePageResult: Sendable {
     public let timing: DetectionTiming
 }
 
-private struct LetterboxGeometry {
+struct LetterboxGeometry {
     let sourceWidth: Int
     let sourceHeight: Int
     let resizedWidth: Int
     let resizedHeight: Int
     let left: Int
     let top: Int
-    let size = 640
+    let size: Int
 
-    init(width: Int, height: Int) throws {
+    init(width: Int, height: Int, size: Int = BubbleModelRunner.imageSize) throws {
+        self.size = size
         guard width > 0, height > 0 else { throw DetectorError.imageTooLarge }
-        let gain = min(640.0 / Double(width), 640.0 / Double(height))
+        let gain = min(Double(size) / Double(width), Double(size) / Double(height))
         sourceWidth = width; sourceHeight = height
         resizedWidth = max(1, Int((Double(width) * gain).rounded(.toNearestOrEven)))
         resizedHeight = max(1, Int((Double(height) * gain).rounded(.toNearestOrEven)))
-        left = Int((Double(640 - resizedWidth) / 2 - 0.1).rounded(.toNearestOrEven))
-        top = Int((Double(640 - resizedHeight) / 2 - 0.1).rounded(.toNearestOrEven))
+        left = Int((Double(size - resizedWidth) / 2 - 0.1).rounded(.toNearestOrEven))
+        top = Int((Double(size - resizedHeight) / 2 - 0.1).rounded(.toNearestOrEven))
     }
 
     func sourceBox(_ box: CGRect) -> CGRect {
@@ -130,7 +132,7 @@ public final class BubbleDetectorEngine {
                                 timing: DetectionTiming(preprocessing: prepared - start, inference: predicted - prepared, postprocessing: finished - predicted))
     }
 
-    private static func letterbox(_ image: CGImage, _ g: LetterboxGeometry) throws -> CVPixelBuffer {
+    static func letterbox(_ image: CGImage, _ g: LetterboxGeometry) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
         guard CVPixelBufferCreate(kCFAllocatorDefault, g.size, g.size, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess,
@@ -148,7 +150,7 @@ public final class BubbleDetectorEngine {
         return buffer
     }
 
-    private static func overlap(_ a: CGRect, _ b: CGRect) -> Float {
+    static func overlap(_ a: CGRect, _ b: CGRect) -> Float {
         let intersection = a.intersection(b)
         if intersection.isNull || intersection.isEmpty { return 0 }
         let area = intersection.width * intersection.height

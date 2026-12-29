@@ -97,9 +97,10 @@ https://www.peppercarrot.com/en/webcomic/ep26_Books-Are-Great.html
 https://www.peppercarrot.com/es/webcomic/ep26_Books-Are-Great.html
 Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/
 
-Ultralytics YOLO11n-seg, Ultralytics Inc.
+Ultralytics YOLO11n-seg and YOLO11s-seg, Ultralytics Inc.
 https://github.com/ultralytics/ultralytics
-Fine-tuned for comic speech and narration, converted to Core ML.
+YOLO11n-seg was fine-tuned for speech and narration. YOLO11s-seg was
+fine-tuned for panels. Both models were converted to Core ML.
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 

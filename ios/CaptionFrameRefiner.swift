@@ -10,7 +10,106 @@ enum CaptionFrameRefiner {
         let tucked: Bool
     }
 
+    // White display lettering over artwork has no enclosing frame. Look for
+    // two left-aligned rows of tall glyphs with a smaller subtitle. Limit
+    // connected components to the top strip and skip pages without dialogue.
+    private static func heading(_ page: BubblePageResult) throws -> BubbleDetection? {
+        let image = page.image, w = image.width, h = image.height / 8
+        guard w >= 480, h >= 48, w*h <= 1_500_000,
+              page.detections.contains(where: { $0.kind == .speech }),
+              var pixels = BubbleMaskRefiner.gray(image, CGRect(x:0,y:0,width:w,height:h)) else { return nil }
+        let unit = min(w,image.height)
+        let low = max(8,unit/100), high = unit/22
+        // Large white gutters otherwise dominate the flood fill. A heading
+        // must have repeated white strokes on several sampled scan lines.
+        var striped = 0
+        for y in stride(from:0,to:h,by:max(2,low/3)) {
+            var runs = 0
+            for x in 1..<w where pixels[y*w+x] >= 220 && pixels[y*w+x-1] < 220 {
+                runs += 1
+                if runs >= 11 { striped += 1; break }
+            }
+            if striped >= 3 { break }
+        }
+        guard striped >= 3 else { return nil }
+        var glyphs = [CGRect]()
+        var queue = [Int]()
+        for seed in pixels.indices where pixels[seed] >= 220 {
+            queue.removeAll(keepingCapacity:true)
+            queue.append(seed)
+            pixels[seed] = 0
+            var l = w, t = h, r = 0, b = 0, k = 0
+            func visit(_ i:Int) {
+                if pixels[i] >= 220 { pixels[i] = 0; queue.append(i) }
+            }
+            while k < queue.count {
+                let i = queue[k], x = i%w, y = i/w
+                k += 1
+                l = min(x,l); r = max(x,r); t = min(y,t); b = max(y,b)
+                if x > 0 { visit(i-1) }
+                if x+1 < w { visit(i+1) }
+                if y > 0 { visit(i-w) }
+                if y+1 < h { visit(i+w) }
+            }
+            let height = b-t+1, width = r-l+1
+            if (low...high).contains(height), width*7 >= height, width <= 2*height,
+               k*4 >= width*height, t > 0, b+1 < h {
+                glyphs.append(CGRect(x:l,y:t,width:width,height:height))
+            }
+            if glyphs.count > 300 { return nil }
+        }
+        guard glyphs.count >= 16 else { return nil }
+        glyphs.sort { $0.minX < $1.minX }
+        func row(_ first: CGRect, minimum: Int) -> CGRect? {
+            var line = first, count = 0
+            for g in glyphs where abs(g.minY-first.minY) <= first.height*0.1 &&
+                abs(g.height-first.height) <= first.height*0.12 {
+                if g.minX-line.maxX > first.height { break }
+                line = line.union(g)
+                count += 1
+            }
+            return count >= minimum ? line : nil
+        }
+        for g in glyphs where g.minX < CGFloat(w)*0.18 && g.height >= CGFloat(low)*1.4 {
+            guard let top = row(g,minimum:11), top.width > 8*top.height else { continue }
+            for sub in glyphs where abs(sub.minX-top.minX) < top.height*0.4 &&
+                sub.minY > top.maxY && sub.minY-top.maxY < top.height*0.65 &&
+                (0.55...0.9).contains(sub.height/top.height) {
+                guard let bottom = row(sub,minimum:5), bottom.width < top.width*0.9,
+                      abs(bottom.minX-top.minX) < top.height*0.4 else { continue }
+                let pad = ceil(top.height*0.36)
+                let box = top.union(bottom).insetBy(dx:-pad,dy:-pad).integral
+                guard box.minX >= 0, box.minY >= 0, box.maxX <= CGFloat(w), box.maxY <= CGFloat(h),
+                      !page.detections.contains(where: { $0.box.intersects(box) }) else { continue }
+                let width = Int(box.width), height = Int(box.height)
+                var mask = [UInt8](repeating:0,count:width*height)
+                for line in [top,bottom] {
+                    let padded = line.insetBy(dx:-pad,dy:-pad)
+                    for y in Int(padded.minY-box.minY)..<Int(padded.maxY-box.minY) {
+                        for x in Int(padded.minX-box.minX)..<Int(padded.maxX-box.minX) { mask[y*width+x] = 255 }
+                    }
+                }
+                let overlay = try BubbleDetectorEngine.makeOverlay(mask,width:width,height:height,kind:.narration)
+                var result = BubbleDetection(id:page.detections.count+1,kind:.narration,confidence:0,
+                                             box:box,maskBounds:box,mask:Data(mask),overlay:overlay)
+                result.isOverlayCaption = true
+                return result
+            }
+        }
+        return nil
+    }
+
     static func refine(_ page: BubblePageResult) throws -> BubblePageResult {
+        let framed = try refineFrames(page)
+        let start = ProcessInfo.processInfo.systemUptime
+        let extra = try heading(framed)
+        let t = framed.timing
+        return BubblePageResult(image:page.image, detections:framed.detections + (extra.map { [$0] } ?? []),
+            timing:DetectionTiming(preprocessing:t.preprocessing,inference:t.inference,
+                                    postprocessing:t.postprocessing + (ProcessInfo.processInfo.systemUptime-start)))
+    }
+
+    private static func refineFrames(_ page: BubblePageResult) throws -> BubblePageResult {
         let start = ProcessInfo.processInfo.systemUptime
         let raw = page.detections
         let captions = raw.indices.filter { raw[$0].kind == .narration }

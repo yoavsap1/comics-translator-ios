@@ -1,4 +1,7 @@
 import SwiftUI
+import NaturalLanguage
+import Vision
+import os
 import StoreKit
 import Translation
 import PhotosUI
@@ -51,8 +54,14 @@ struct ComicHome: View {
     @Environment(\.locale) private var locale
     @State private var tab = SectionTab.process
     @State private var files = false
+    #if targetEnvironment(macCatalyst)
+    @State private var chooseImages = false
+    #else
     @State private var photos: [PhotosPickerItem] = []
+    #endif
     @State private var books: [Comic] = []
+    @State private var libraryRevision = 0
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     private struct OpenBook: Identifiable {
         let book: Comic
         let inReader: Bool
@@ -68,9 +77,7 @@ struct ComicHome: View {
     @AppStorage("target") private var target = "es"
     @State private var choices: [String] = []
     @State private var editing: Comic?
-    @State private var exportOptions: ExportOptions?
-    @State private var share: SharedComic?
-    @State private var exporting = false
+    @State private var exportBook: Comic?
 
     private static let formats = ["cbz","cbr","zip","rar"].compactMap { UTType(filenameExtension: $0) }
     private var layout: some View {
@@ -88,7 +95,10 @@ struct ComicHome: View {
                         }
                     }.frame(width: width, alignment: .leading).padding(.vertical, 8)
                         .frame(maxWidth: .infinity)
-                }.scrollBounceBehavior(.basedOnSize)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollPosition($scrollPosition)
+                .onChange(of: tab) { scrollPosition.scrollTo(edge: .top) }
             }
             if tab == .library && !selection.isEmpty {
                 selectionBar
@@ -98,10 +108,10 @@ struct ComicHome: View {
         }
         .background(paper.ignoresSafeArea()).foregroundStyle(.primary).buttonStyle(.plain).tint(.primary)
         .overlay {
-            if importing || exporting || deleting {
+            if importing || deleting {
                 ZStack {
                     Color.black.opacity(0.3).ignoresSafeArea()
-                    ProgressView(deleting ? "Deleting…" : exporting ? "Preparing export…" : "Importing pages…").padding(24).ink()
+                    ProgressView(deleting ? "Deleting…" : "Importing pages…").padding(24).ink()
                 }
             }
         }
@@ -120,6 +130,7 @@ struct ComicHome: View {
                 return try await Task.detached(priority: .userInitiated) { try ComicImport.archive(url) }.value
             }
         }
+        #if !targetEnvironment(macCatalyst)
         .fileDialogDefaultDirectory(URL.documentsDirectory)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
@@ -134,6 +145,7 @@ struct ComicHome: View {
                 return try job.finish(title: String(localized: "Photos", bundle: locale.appBundle, locale: locale) + " · " + Date.now.formatted(.dateTime.day().month().year().hour().minute().locale(locale)))
             }
         }
+        #endif
     }
 
     var body: some View {
@@ -142,9 +154,13 @@ struct ComicHome: View {
                 if let folder = importFolder { Comic.discardPending(at: folder) }
                 importFolder = nil
                 reload()
+                if tab == .library { scrollPosition.scrollTo(edge: .top) }
             }) { route in
                 ComicReader(book: route.book, target: target, choices: choices,
-                            windowTop: window.safeAreaInsets.top, startInReader: route.inReader)
+                            windowTop: window.safeAreaInsets.top, startInReader: route.inReader) {
+                    tab = .library
+                    reading = nil
+                }
             }
         }
         .sheet(item: $editing) { book in
@@ -153,17 +169,9 @@ struct ComicHome: View {
                 reload()
             }
         }
-        .sheet(item: $share) { item in
-            ComicShareSheet(url: item.url)
+        .sheet(item: $exportBook) { book in
+            ComicExportSheet(book: book)
         }
-        .confirmationDialog("Export comic", isPresented: Binding(get: { exportOptions != nil }, set: { if !$0 { exportOptions = nil } }), titleVisibility: .visible, presenting: exportOptions) { options in
-            Button("Original") { export(options.book, version: nil) }
-            ForEach(options.versions.keys.sorted(), id: \.self) { version in
-                Button("\(options.label(version, locale: locale)) · \(options.versions[version] ?? 0)/\(options.book.count) pages") {
-                    export(options.book, version: version)
-                }
-            }
-        } message: { _ in Text("Pages without a saved translation will use the original image.") }
         .alert("Comics Translator", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK") { issue = nil }
         } message: { Text(LocalizedStringKey(issue ?? "")) }
@@ -242,7 +250,8 @@ struct ComicHome: View {
 
     private func reload() {
         do {
-            books = try Comic.library().sorted(by: Comic.ordered)
+            books = try Comic.library()
+            libraryRevision += 1
         } catch { issue = error.localizedDescription }
     }
 
@@ -297,9 +306,29 @@ struct ComicHome: View {
         .accessibilityLabel("English: Books are great! Spanish: ¡Los libros son geniales!")
         heading("Import a comic")
         Button { files = true } label: { action("Open CBR or CBZ", "folder", sunshine) }
+        #if targetEnvironment(macCatalyst)
+        Button { chooseImages = true } label: { action("Choose images", "photo.on.rectangle", paper) }
+            .fileImporter(isPresented: $chooseImages, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+                start {
+                    let urls = try result.get()
+                    return try await Task.detached(priority: .userInitiated) {
+                        guard let first = urls.first else { throw ComicIssue.invalid }
+                        var job = try ComicImport()
+                        defer { job.discard() }
+                        for url in urls {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            try job.append(Data(contentsOf: url, options: .mappedIfSafe))
+                        }
+                        return try job.finish(title: first.deletingPathExtension().lastPathComponent)
+                    }.value
+                }
+            }
+        #else
         PhotosPicker(selection: $photos, maxSelectionCount: 2000, selectionBehavior: .ordered, matching: .images) {
             action("Choose images", "photo.on.rectangle", paper)
         }
+        #endif
     }
 
     private func action(_ text: LocalizedStringKey, _ symbol: String, _ fill: Color) -> some View {
@@ -346,13 +375,7 @@ struct ComicHome: View {
                         if selection.isEmpty {
                             Menu {
                                 Button("Edit", systemImage: "pencil") { editing = book }
-                                Button("Export", systemImage: "square.and.arrow.up") {
-                                    do {
-                                        let versions = try book.versions()
-                                        if versions.isEmpty { export(book, version: nil) }
-                                        else { exportOptions = ExportOptions(book: book, versions: versions) }
-                                    } catch { issue = error.localizedDescription }
-                                }
+                                Button("Export", systemImage: "square.and.arrow.up") { exportBook = book }
                                 Button(read ? "Mark as unread" : "Mark as read", systemImage: read ? "circle" : "checkmark.circle") {
                                     var updated = book
                                     updated.isRead = !read
@@ -370,25 +393,13 @@ struct ComicHome: View {
                     .overlay(alignment: .topTrailing) { selectionButton(book) }
                     Button { tapBook(book) } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(book.title).font(.headline.weight(.heavy)).lineLimit(2)
+                            LibraryLanguages(book: book, revision: libraryRevision)
                             Text(read ? (book.count == 1 ? "Read · 1 page" : "Read · \(book.count) pages") : "Page \(page+1) of \(book.count)" as LocalizedStringKey).font(.caption)
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
                 }
             }
         }.padding(.horizontal, 4).padding(.bottom, 8)
-    }
-
-    private func export(_ book: Comic, version: String?) {
-        guard !exporting else { return }
-        exporting = true
-        Task {
-            defer { exporting = false }
-            do {
-                let url = try await Task.detached(priority: .userInitiated) { try book.export(version: version) }.value
-                share = SharedComic(url: url)
-            } catch { issue = error.localizedDescription }
-        }
     }
 
     private var navigation: some View {
@@ -444,6 +455,95 @@ struct PageImage: View {
             image = result
             failed = result == nil
         }
+    }
+}
+
+private struct LibraryLanguages: View {
+    let book: Comic
+    let revision: Int
+    @Environment(\.locale) private var locale
+    @State private var pair: (source: String?, target: String)?
+
+    var body: some View {
+        Group {
+            if let pair {
+                let from = pair.source.map { locale.displayName($0) }
+                    ?? String(localized: "Original", bundle: locale.appBundle, locale: locale)
+                Text(verbatim: from + " → " + locale.displayName(pair.target))
+            } else {
+                Text("Original")
+            }
+        }
+        .font(.headline.weight(.heavy)).lineLimit(2).minimumScaleFactor(0.8)
+        .task(id: revision) {
+            let result = await LibraryLanguageLookup.shared.languages(for: book)
+            if !Task.isCancelled { pair = result }
+        }
+    }
+}
+
+// Serialize fallback OCR so scrolling through an older library never starts
+// several Vision jobs at once. New translations already know their source.
+private actor LibraryLanguageLookup {
+    static let shared = LibraryLanguageLookup()
+
+    func languages(for book: Comic) -> (source: String?, target: String)? {
+        guard !Task.isCancelled, let versions = try? book.versions(), !versions.isEmpty else { return nil }
+        let defaults = UserDefaults.standard
+        let id = book.id.uuidString
+        let prefix = defaults.string(forKey: "bookSource-" + id) ?? "auto"
+        let preferred = prefix + "-" + (defaults.string(forKey: "bookTarget-" + id) ?? "")
+        let prefixes = ["auto"] + OCRLanguage.allCases.map(\.rawValue)
+        // Prefer the reader's saved translation, then the most complete version.
+        let sorted = versions.keys.sorted {
+            if versions[$0] == versions[$1] { return $0 < $1 }
+            return versions[$0, default: 0] > versions[$1, default: 0]
+        }
+        for version in (versions[preferred] == nil ? sorted : [preferred]) {
+            guard let source = prefixes.first(where: { version.hasPrefix($0 + "-") }) else { continue }
+            let target = String(version.dropFirst(source.count + 1))
+            guard !target.isEmpty else { continue }
+            let destination = Locale.Language(identifier: target).minimalIdentifier
+            if source != "auto" { return (Locale.Language(identifier: source).minimalIdentifier, destination) }
+            let key = "bookDetected-" + id
+            if let saved = defaults.string(forKey: key) { return (saved == "und" ? nil : saved, destination) }
+            let detected = inferSource(book, version: version)
+            if !Task.isCancelled, !book.isPending, defaults.string(forKey: key) == nil,
+               FileManager.default.fileExists(atPath: book.folder.path) {
+                defaults.set(detected ?? "und", forKey: key)
+            }
+            return (detected, destination)
+        }
+        return nil
+    }
+
+    private func inferSource(_ book: Comic, version: String) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        var sampled = 0, letters = 0
+        for i in 0..<book.count {
+            guard !Task.isCancelled, sampled < 3 else { break }
+            guard FileManager.default.fileExists(atPath: book.folder.appending(path: "\(i)-\(version).png").path) else { continue }
+            sampled += 1
+            let text: String = autoreleasepool {
+                guard let file = CGImageSourceCreateWithURL(book.page(i) as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(file, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 1600
+                      ] as CFDictionary) else { return "" }
+                let request = VNRecognizeTextRequest()
+                request.automaticallyDetectsLanguage = true
+                request.usesLanguageCorrection = false
+                request.preferBackgroundProcessing = true
+                try? VNImageRequestHandler(cgImage: image).perform([request])
+                return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ") ?? ""
+            }
+            letters += text.filter(\.isLetter).count
+            recognizer.processString(text.lowercased() + " ")
+            if letters >= 20, let best = recognizer.languageHypotheses(withMaximum: 1).first,
+               best.value >= 0.8 { return best.key.rawValue }
+        }
+        return nil
     }
 }
 
@@ -522,11 +622,12 @@ private struct ComicReader: View {
     @State private var stopping = false
     @State private var finished = false
     @State private var retry = false
-    @State private var returnToLibrary: Bool
+    let closeReader: () -> Void
 
-    init(book: Comic, target: String, choices: [String], windowTop: CGFloat, startInReader: Bool) {
+    init(book: Comic, target: String, choices: [String], windowTop: CGFloat, startInReader: Bool,
+         closeReader: @escaping () -> Void) {
         _allPages = State(initialValue: !startInReader && book.count > 1)
-        _returnToLibrary = State(initialValue: startInReader)
+        self.closeReader = closeReader
         _expanded = State(initialValue: startInReader)
         self.windowTop = windowTop
         self.book = book
@@ -546,7 +647,9 @@ private struct ComicReader: View {
     private func checkSaved() { translated = !book.isPending && FileManager.default.fileExists(atPath: saved.path) }
     private var targetName: String { locale.displayName(target) }
 
-    private var readyToRead: Bool { allPages && finished && !working }
+    private var readyToRead: Bool { finished && !working }
+
+    private var readingMessage: String? { allPages && !retry ? nil : message }
 
     private var translationHeading: some View {
         Text(readyToRead ? "Ready to read" : (allPages ? "Translate a book" : "Translate a page"))
@@ -587,49 +690,48 @@ private struct ComicReader: View {
             .disabled(!enabled || working).opacity(enabled ? 1 : 0.3)
     }
 
-    private var preview: some View {
-        VStack(spacing: 10) {
-            HStack {
-                if book.count > 1 { turn(-1) }
-                Spacer(minLength: 4)
+    private var previewImage: some View {
+        PageImage(url: previewURL, limit: 960, trim: book.trimsEdges).id(translationRevision)
+            .frame(maxWidth: 194, maxHeight: .infinity)
+            .shadow(color: .black.opacity(0.22), radius: 4, y: 3)
+    }
+
+    @ViewBuilder private var preview: some View {
+        if book.count == 1 {
+            previewImage.frame(maxWidth: .infinity).frame(height: 204)
+                .padding(16).ink(previewPaper, raised: false)
+        } else {
+            VStack(spacing: 10) {
+                HStack {
+                    turn(-1)
+                    Spacer(minLength: 4)
+                    Button { expanded = true } label: {
+                        previewImage
+                    }.accessibilityLabel("Open reader")
+                    Spacer(minLength: 4)
+                    turn(1)
+                }.padding(.horizontal, 12).frame(height: 204)
                 Button { expanded = true } label: {
-                    PageImage(url: previewURL, limit: 960, trim: book.trimsEdges).id(translationRevision)
-                        .frame(maxWidth: 194, maxHeight: .infinity)
-                        .shadow(color: .black.opacity(0.22), radius: 4, y: 3)
-                }.accessibilityLabel("Open reader")
-                Spacer(minLength: 4)
-                if book.count > 1 { turn(1) }
-            }.padding(.horizontal, 12).frame(height: 204)
-            Button { expanded = true } label: {
-                Label("Open reader", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.subheadline.bold()).frame(minHeight: 36)
-            }
-        }.padding(.top, 16).padding(.bottom, 4).ink(previewPaper, raised: false)
+                    Label("Open reader", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.bold()).frame(minHeight: 36)
+                }
+            }.padding(.top, 16).padding(.bottom, 4).ink(previewPaper, raised: false)
+        }
     }
 
     private var readingPreview: some View {
-        VStack(spacing: 12) {
-            Button { expanded = true } label: {
-                PageImage(url: previewURL, limit: 1800, trim: book.trimsEdges)
-                    .id(translationRevision)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .shadow(color: .black.opacity(0.24), radius: 5, y: 3)
-            }
-            .accessibilityLabel("Open reader")
-            .containerRelativeFrame(.vertical) { height, _ in
-                max(220, min(520, height - (retry ? 320 : 252)))
-            }
-            HStack {
-                turn(-1)
-                Spacer()
-                Button { expanded = true } label: {
-                    Label("Open reader", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.subheadline.bold()).frame(minHeight: 44)
-                }
-                Spacer()
-                turn(1)
-            }
-        }.padding(12).ink(previewPaper, raised: false)
+        Button(action: read) {
+            PageImage(url: previewURL, limit: 1800, trim: book.trimsEdges)
+                .id(translationRevision)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .shadow(color: .black.opacity(0.24), radius: 5, y: 3)
+        }
+        .accessibilityLabel("Read")
+        .containerRelativeFrame(.vertical) { height, _ in
+            max(220, min(520, height - (readingMessage == nil ? 252 : 320)))
+        }
+        .padding(12).ink(previewPaper, raised: false)
     }
 
     private func read() {
@@ -650,24 +752,17 @@ private struct ComicReader: View {
                 Text(LocalizedStringKey(store.translationInProgress ? store.translationStatus : (store.typesetting ? "Lettering…" : "Preparing page…"))).font(.footnote)
             }
         } else {
-            let ready = finished || (!allPages && translated)
+            let replace = !allPages && translated
             Button {
-                if ready { read() } else { Task { await translate() } }
+                Task { await translate(replace: replace) }
             } label: {
-                Label(ready ? "Read" : (allPages ? "Translate all \(book.count) pages" : "Translate page"),
-                      systemImage: ready ? "book.fill" : "character.bubble")
+                Label(allPages ? "Translate all \(book.count) pages" : (replace ? "Translate again" : "Translate page"),
+                      systemImage: "character.bubble")
                     .font(.title3.weight(.heavy)).frame(maxWidth: .infinity, minHeight: 60).foregroundStyle(.black).ink(sunshine)
             }
-            if ready {
-                HStack {
-                    if translated {
-                        Button(original ? "Show translation" : "Show original") { original.toggle() }
-                    }
-                    Spacer()
-                    Button(retry ? "Retry unfinished pages" : "Translate again") {
-                        Task { await translate(replace: !retry) }
-                    }
-                }.font(.subheadline.weight(.semibold))
+            if replace {
+                Button(original ? "Show translation" : "Show original") { original.toggle() }
+                    .font(.subheadline.weight(.semibold))
             }
             if !allPages && book.count > 1 {
                 Button("Translate all \(book.count) pages") {
@@ -682,13 +777,10 @@ private struct ComicReader: View {
     var body: some View {
         if expanded {
             BookReader(book: book, version: versionPrefix + "-" + target, windowTop: windowTop,
-                       index: $index, original: $original, close: {
-                if returnToLibrary { dismiss() } else { expanded = false }
-            }, translate: {
+                       index: $index, original: $original, close: closeReader, translate: {
                 allPages = false
                 finished = false
                 retry = false
-                returnToLibrary = false
                 expanded = false
             })
         } else {
@@ -706,7 +798,7 @@ private struct ComicReader: View {
                         store.cancelTranslation()
                     }.disabled(stopping)
                     Spacer()
-                } else if finished || (!allPages && translated) {
+                } else if readyToRead {
                     Spacer()
                     Button("Done") { dismiss() }
                 } else {
@@ -719,7 +811,7 @@ private struct ComicReader: View {
             ScrollView {
                 VStack(alignment: readyToRead ? .center : .leading, spacing: 18) {
                     translationHeading
-                    if !readyToRead {
+                    if !readyToRead && book.count > 1 {
                         HStack {
                             Text(book.title).lineLimit(1).truncationMode(.middle)
                             Spacer()
@@ -728,7 +820,7 @@ private struct ComicReader: View {
                     }
                     if readyToRead {
                         readingPreview
-                        if retry, let message {
+                        if let message = readingMessage {
                             Text(message).font(.footnote).multilineTextAlignment(.center)
                         }
                         readingActions
@@ -776,12 +868,22 @@ private struct ComicReader: View {
         retry = false
         message = nil
         original = false
-        store.detectLanguage = true
+        // Keep language inference sequential and scoped to this run. Lettering uses
+        // the store's separate worker so it never waits for the next page's OCR.
+        let processor = LabWorker()
+        var ahead: Task<LabResult, Error>?
         var completed = 0
         var partial = 0
         var runError: String?
         var lastError: String?
+        var sourceCounts: [String: Int] = [:]
         defer {
+            // Keep the file prefix ("auto") separate from the language shown in Library.
+            if let source = sourceCounts.max(by: { $0.value < $1.value })?.key {
+                UserDefaults.standard.set(source, forKey: "bookDetected-" + book.id.uuidString)
+            }
+            ahead?.cancel()
+            store.endBook()
             processingPage = nil
             checkSaved()
             translationRevision += 1
@@ -793,14 +895,22 @@ private struct ComicReader: View {
         }
 
         for number in range {
-            if stopping { break }
+            if stopping || Task.isCancelled { break }
             let destination = output(number)
             if !replace && FileManager.default.fileExists(atPath: destination.path) {
+                // A saved page may have appeared while we were working.
+                if let pending = ahead {
+                    pending.cancel()
+                    _ = await pending.result
+                    ahead = nil
+                }
                 completed += 1
                 continue
             }
             processingPage = number
-            await store.importFile(book.page(number))
+            let prepared = ahead ?? store.preparePage(book.page(number), on: processor)
+            ahead = nil
+            await store.useBookPage(prepared)
             if stopping { break }
             if let error = store.error { lastError = error; continue }
             guard (store.result?.ocr.recognizedCount ?? 0) > 0 else {
@@ -825,6 +935,16 @@ private struct ComicReader: View {
                 await ad.value
                 if stopping { break }
             }
+            // Bound the extra decoded images to one page. Avoid competing with
+            // downloads or adding pressure on low-memory or hot devices.
+            let next = number + 1
+            let info = ProcessInfo.processInfo
+            if range.contains(next), store.selectedTarget?.installed == true,
+               !info.isLowPowerModeEnabled, info.thermalState != .serious, info.thermalState != .critical,
+               os_proc_available_memory() > 768 * 1024 * 1024,
+               replace || !FileManager.default.fileExists(atPath: output(next).path) {
+                ahead = store.preparePage(book.page(next), on: processor)
+            }
             await store.translateAndLetter()
             if stopping { break }
             if let error = store.translationError {
@@ -846,6 +966,7 @@ private struct ComicReader: View {
                     try data.write(to: destination, options: .atomic)
                 }.value
                 completed += 1
+                if detected != "und" { sourceCounts[detected, default: 0] += 1 }
                 if page.skippedCount > 0 { partial += 1 }
             } catch {
                 runError = error.localizedDescription
@@ -888,10 +1009,140 @@ private struct ComicReader: View {
 }
 
 
-private struct ExportOptions {
+struct ComicExportSheet: View {
     let book: Comic
-    let versions: [String: Int]
-    func label(_ version: String, locale: Locale) -> String {
+    var currentPage: Int?
+    var preferredVersion: String?
+    @Environment(\.locale) private var locale
+    @Environment(\.dismiss) private var dismiss
+    @State private var versions: [String: Int] = [:]
+    @State private var version: String?
+    @State private var pageVersions: [String] = []
+    @State private var pageOnly = false
+    @State private var bookFormat = Comic.ExportFormat.cbz
+    @State private var pageFormat = Comic.ExportFormat.image
+    @State private var job: Task<URL, Error>?
+    @State private var share: SharedComic?
+    @State private var issue: String?
+
+    private var singlePage: Bool { book.count == 1 || pageOnly }
+    private var editions: [String] { singlePage ? pageVersions : versions.keys.sorted() }
+    private var edition: Binding<String?> {
+        Binding(get: { version.flatMap { editions.contains($0) ? $0 : nil } },
+                set: { version = $0 })
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if let currentPage, book.count > 1 {
+                        Picker("Pages", selection: $pageOnly) {
+                            Text("Whole book").tag(false)
+                            Text("Page \(currentPage + 1)").tag(true)
+                        }.pickerStyle(.segmented)
+                    }
+                    if !editions.isEmpty {
+                        Picker("Edition", selection: edition) {
+                            Text("Original").tag(nil as String?)
+                            ForEach(editions, id: \.self) { key in
+                                if singlePage {
+                                    Text(label(key)).tag(Optional(key))
+                                } else {
+                                    Text("\(label(key)) · \(versions[key] ?? 0)/\(book.count) pages").tag(Optional(key))
+                                }
+                            }
+                        }
+                    } else {
+                        LabeledContent("Edition") { Text("Original") }
+                    }
+                } header: {
+                    Text(book.title).textCase(nil).lineLimit(2)
+                } footer: {
+                    if !singlePage, let version, (versions[version] ?? 0) < book.count {
+                        Text("Pages without a saved translation will use the original image.")
+                    }
+                }
+
+                if singlePage {
+                    Picker("Format", selection: $pageFormat) {
+                        Text("Image as saved").tag(Comic.ExportFormat.image)
+                        Text(verbatim: "PNG").tag(Comic.ExportFormat.png)
+                        Text(verbatim: "JPEG").tag(Comic.ExportFormat.jpeg)
+                        Text(verbatim: "PDF").tag(Comic.ExportFormat.pdf)
+                    }.pickerStyle(.inline)
+                } else {
+                    Picker("Format", selection: $bookFormat) {
+                        Text("CBZ · Comic book").tag(Comic.ExportFormat.cbz)
+                        Text(verbatim: "PDF").tag(Comic.ExportFormat.pdf)
+                        Text("ZIP · Page images").tag(Comic.ExportFormat.zip)
+                    }.pickerStyle(.inline)
+                }
+            }
+            .disabled(job != nil)
+            .overlay {
+                if job != nil {
+                    ProgressView("Preparing export…").padding(24).ink()
+                }
+            }
+            .navigationTitle("Export comic").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if let job { job.cancel() } else { dismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Export", action: export).disabled(job != nil)
+                }
+            }
+        }
+        .interactiveDismissDisabled(job != nil)
+        .task {
+            do {
+                versions = try book.versions()
+                if let currentPage {
+                    pageVersions = versions.keys.filter { key in
+                        FileManager.default.fileExists(atPath: book.folder.appending(path: "\(currentPage)-\(key).png").path)
+                    }.sorted()
+                } else if book.count == 1 {
+                    pageVersions = versions.keys.sorted()
+                }
+                if let preferredVersion, versions[preferredVersion] != nil { version = preferredVersion }
+            } catch { issue = error.localizedDescription }
+        }
+        .sheet(item: $share, onDismiss: { dismiss() }) { item in
+            ComicShareSheet(url: item.url)
+        }
+        .alert("Export comic", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK") { issue = nil }
+        } message: { Text(LocalizedStringKey(issue ?? "")) }
+    }
+
+    private func export() {
+        guard job == nil else { return }
+        let format = singlePage ? pageFormat : bookFormat
+        let page = pageOnly ? currentPage : nil
+        let task = Task.detached(priority: .userInitiated) { [book, version = edition.wrappedValue] in
+            try book.export(version: version, format: format, pageIndex: page)
+        }
+        job = task
+        Task {
+            defer { job = nil }
+            do {
+                let url = try await task.value
+                if task.isCancelled {
+                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                } else {
+                    share = SharedComic(url: url)
+                }
+            } catch is CancellationError {
+                // Keep the options open so the user can change formats.
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func label(_ version: String) -> String {
         if version.hasPrefix("auto-") { return locale.displayName(String(version.dropFirst(5))) }
         for source in OCRLanguage.allCases where version.hasPrefix(source.rawValue + "-") {
             let code = String(version.dropFirst(source.rawValue.count + 1))
@@ -960,9 +1211,9 @@ private struct ComicEditor: View {
 }
 
 private enum AboutPage: String, Identifiable {
-    case adReport = "Report an inappropriate ad"
     case report = "Report a problem"
     case privacy = "Privacy policy"
+    case terms = "Terms of use"
     case credits = "Credits"
     var id: String { rawValue }
 }
@@ -1022,11 +1273,11 @@ private struct SettingsView: View {
         VStack(spacing: 0) {
             row("Rate the app", "star") { Task { await rate() } }
             Divider()
-            row(AboutPage.adReport.rawValue, "exclamationmark.shield") { page = .adReport }
-            Divider()
             row(AboutPage.report.rawValue, "exclamationmark.bubble") { page = .report }
             Divider()
             row(AboutPage.privacy.rawValue, "lock") { page = .privacy }
+            Divider()
+            row(AboutPage.terms.rawValue, "doc.text") { page = .terms }
             Divider()
             row(AboutPage.credits.rawValue, "heart") { page = .credits }
         }.ink(card, raised: false)
@@ -1091,10 +1342,6 @@ private struct SettingsView: View {
 
     @ViewBuilder private func detail(_ item: AboutPage) -> some View {
         switch item {
-        case .adReport:
-            Text("Tell us which advertiser you saw, when the ad appeared and why it was inappropriate. Include whether it was a banner or a full-screen ad.")
-            Text("GitHub reports are public and require an account. Leave out personal details and comic pages. You can also use the ad’s own reporting controls when available.")
-            Link("Report an ad on GitHub", destination: URL(string: "https://github.com/yoavsap1/comics-translator-ios/issues/new?title=Inappropriate%20ad&body=Advertiser%3A%20%0ATime%20and%20timezone%3A%20%0ABanner%20or%20full-screen%3A%20%0AReason%3A%20")!)
         case .report:
             Link("Support and contact", destination: URL(string: "https://github.com/yoavsap1/comics-translator-ios/blob/main/docs/support-ads.md")!)
             Text("What went wrong?").font(.title3.bold())
@@ -1114,6 +1361,12 @@ private struct SettingsView: View {
             Text("When available, use Ad privacy in Settings to review your choices. [Google’s privacy policy](https://policies.google.com/privacy)")
             Text("Sharing").font(.title3.bold())
             Text("You choose when and where to share a book or a problem report. The app you choose handles the shared information under its own privacy policy.")
+        case .terms:
+            Text("Your comics").font(.title3.bold())
+            Text("Only import, translate and share comics you have the right to use in those ways. Translating a comic in the app does not give you permission to publish it.")
+            Text("Translations").font(.title3.bold())
+            Text("Text recognition and automatic translation can make mistakes. Check the translation against the original before sharing it.")
+            Link("Apple’s standard app license agreement", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
         case .credits:
             Text("Comic artwork").font(.title3.bold())
             Text("Process artwork cropped from [Pepper&Carrot #26](https://www.peppercarrot.com/en/webcomic/ep26_Books-Are-Great.html) by David Revoy. [Spanish translation](https://www.peppercarrot.com/es/webcomic/ep26_Books-Are-Great.html) by Juanjo Faico. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)")
