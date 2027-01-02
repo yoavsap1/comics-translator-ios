@@ -1,12 +1,24 @@
 # Comics Translator for iPhone
 
-Translate comic pages on your iPhone with on-device text recognition and Apple Translation. Import images or CBZ, CBR, ZIP and RAR archives. Read the translated pages in the app or export a copy.
+Translate comic pages on your iPhone with on-device text recognition and Apple Translation. Read the translated pages in the app or export a copy.
 
-[Support](docs/support-ads.md) · [Privacy](docs/privacy-ads.md) · [AdMob integration](test_app/Sources/MobileAdsService.swift) · [Archive import](test_app/Sources/ComicImport.swift)
+[Support](docs/support-ads.md) · [Privacy](docs/privacy-ads.md) · [AdMob integration](test_app/Sources/MobileAdsService.swift) · [Import source](test_app/Sources/ComicImport.swift)
 
-## Version 1.0 (33)
+## What’s new in 1.4 (build 37)
 
-Double-tap the artwork to read one panel at a time. The reader remembers your place and reading direction for each book. You can switch between original and translated pages, then export a page or a whole book. See the [reader and export guide](docs/support-ads.md).
+- **Import several books at once.** Select PDFs, CBZ, CBR, ZIP and RAR files together. Loose images become one book in numeric filename order.
+- **Choose which pages to translate.** Preview a page at full size, then translate the whole book or select a range.
+- **Zoom in on sharper text.** New translations redraw lettering as you zoom. The reader also supports landscape orientation.
+- **Keep your place.** Resume an interrupted translation or translate the whole book again as a separate copy.
+- **Export from Ready to read.** Save a book as CBZ, PDF or ZIP, or share a single page.
+
+See the [1.4 support guide](docs/support-ads.md) for step-by-step instructions.
+
+## Public source code · 1.0 (build 33)
+
+The code and build instructions below cover build 33. The 1.4 changes described above are not included in this snapshot.
+
+Double-tap the artwork to read one panel at a time. The reader remembers your place and reading direction for each book. You can switch between original and translated pages, then export a page or a whole book.
 
 This public snapshot uses Google test ad IDs in all iOS configurations and omits the signing team and three unused artwork files. Both Core ML detectors have the same weights as the TestFlight build. The bubble detector has redacted local paths. The earlier ad-free edition has separate [support](docs/support.md) and [privacy](docs/privacy.md) pages.
 

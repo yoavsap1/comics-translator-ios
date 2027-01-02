@@ -1,5 +1,5 @@
 # Comics Translator support
-**Ad-supported iPhone edition · Version 1.0**
+**Ad-supported iPhone edition · Version 1.4 (37)**
 
 [Contact the developer, yoavsap1](https://github.com/yoavsap1/comics-translator-ios/issues/new) for help, feedback or privacy questions. GitHub requires an account to post. Reports are public. Do not include private information, device identifiers or comic pages.
 
@@ -9,19 +9,27 @@ In the app, open **Settings → Report a problem → Support and contact**, or [
 
 ## Import and translate
 
-Choose a CBZ, ZIP, CBR or RAR file containing page images, or choose images from Photos. If an archive fails, check for encryption or multiple parts and try a single unencrypted ZIP.
+Tap **Files → Browse** and select PDFs, CBZ, ZIP, CBR or RAR archives, or images. Tap **Open**. Each PDF or archive becomes a separate book. Loose images form one book in numeric order, so page 2 comes before page 10. Use **Choose images** for Photos.
+
+One book opens in preview. Multiple books appear in **Library**, newest first. If one file fails, check Library for the books that imported successfully. If an archive fails, check for encryption or multiple parts and try a single unencrypted ZIP.
+
+Tap the preview to enlarge it and tap again to close it. **All pages** is selected by default. Choose **Page range** to set the first and last pages.
 
 Choose a target language different from the text on the page. Make sure your iPhone has enough free space and internet access for the first language download. Try one clear page if a book stalls. Recognition may miss decorative lettering or tightly spaced speech bubbles.
 
+## Resume or start over
+
+Use **Resume translation** in Library to continue in the same language. To make a new copy in another language, choose **Re-translate** on the Library cover. In the reader, **••• → Re-translate** immediately starts from page one in the current language and processes the entire book. Both options preserve the previous copy and your reading position.
+
 ## Read a page or a panel
 
-Double-tap the artwork to switch between a full page and **Panel view**. Tap once to show the controls. The yellow counter opens a numbered overview. Tap a panel to jump to it. If a panel is missing or out of order, double-tap to return to the full page.
+Double-tap the artwork to switch between a full page and **Panel view**. Tap once to show the controls. Swipe between panels or pinch to zoom. Tap the yellow counter to return to the full page. If a panel is missing or out of order, double-tap to return to the full page.
 
-Open **Reading options (•••) → Right to left** to reverse horizontal navigation and the order of panels within a row. Vertical scrolling still moves from top to bottom. Use **Show originals** to compare a translation with the original artwork.
+Open **Reading options (•••) → Right to left** to reverse horizontal navigation and the order of panels within a row. Vertical scrolling still moves from top to bottom. Switch between **Original** and **Translation** to compare the artwork. New translations redraw text as you zoom. To get sharper lettering in an older book, use **Re-translate**.
 
 ## Export a book or page
 
-Choose **••• → Export** on a cover or in the reader. Select the original or a saved translation. Pages without a saved translation use the original artwork. You can save a book as CBZ, ZIP or PDF. From the reader you can also export the current page as a saved image, PNG, JPEG or PDF.
+On **Ready to read**, tap the download arrow beside **Read**. You can also choose **••• → Export** on a cover or in the reader. Check the selected translation before exporting. Even when viewing the original, export defaults to a saved translation if available. Select **Original** to export the untranslated artwork. Pages without a saved translation use the original artwork. You can save a book as CBZ, ZIP or PDF. From the reader you can also export the current page as a saved image, PNG, JPEG or PDF.
 
 Exports include the full page, even when you zoom in, hide black borders or read one panel at a time.
 
